@@ -43,6 +43,7 @@ class AudioEngineController {
 
     this.audio.addEventListener('loadedmetadata', () => {
       if (!this.audio) return;
+      this.audio.removeAttribute('data-retry-count');
       if (Number.isFinite(this.audio.duration) && this.audio.duration > 0) {
         PlayerStore.state.duration = this.audio.duration;
         PlayerStore.emit('time');
@@ -63,7 +64,19 @@ class AudioEngineController {
       if (typeof onTrackEnded === 'function') onTrackEnded();
     });
 
-    this.audio.addEventListener('error', () => {
+    this.audio.addEventListener('error', async () => {
+      const currentId = this.audio.getAttribute('data-loaded-id');
+      const retryCount = parseInt(this.audio.getAttribute('data-retry-count') || '0', 10);
+      if (currentId && retryCount < 2) {
+        this.audio.setAttribute('data-retry-count', String(retryCount + 1));
+        const refreshUrl = `/api/songs/${currentId}/stream?t=${Date.now()}`;
+        this.audio.src = refreshUrl;
+        try {
+          await this.audio.play();
+          return;
+        } catch (_retryErr) {}
+      }
+      this.audio.removeAttribute('data-retry-count');
       PlayerStore.state.isPlaying = false;
       PlayerStore.emit('playback');
       if (typeof onAudioError === 'function') onAudioError();

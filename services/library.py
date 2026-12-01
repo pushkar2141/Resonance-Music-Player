@@ -3,28 +3,26 @@ import hashlib
 from pathlib import Path
 from typing import Dict
 from config import Config
-from database.db import execute_sql, get_db, query_one
+from database.db import DEFAULT_DEMO_USER_ID, execute_sql, get_db, query_all, query_one
 from services.covers import extract_embedded_cover, generate_procedural_cover
 from services.metadata import extract_audio_metadata
 from services.validation import MIME_BY_EXT, get_extension, verify_audio_magic_bytes
 
 
-def rescan_library_on_disk(uploads_dir: Path, covers_dir: Path) -> Dict[str, int]:
+def rescan_library_on_disk(uploads_dir: Path, covers_dir: Path, user_id: str = DEFAULT_DEMO_USER_ID) -> Dict[str, int]:
     """
     Scan uploads_dir for valid audio files not yet indexed in SQLite,
     and remove SQLite rows whose physical audio file is missing.
     """
     added = 0
     removed = 0
-    db = get_db()
 
-    rows = db.execute("SELECT id, filename FROM songs").fetchall()
+    rows = query_all("SELECT id, filename FROM songs WHERE user_id = ?", (user_id,))
     for r in rows:
         fpath = uploads_dir / r["filename"]
         if not fpath.exists():
-            db.execute("DELETE FROM songs WHERE id = ?", (r["id"],))
+            execute_sql("DELETE FROM songs WHERE id = ? AND user_id = ?", (r["id"], user_id))
             removed += 1
-    db.commit()
 
     for fpath in sorted(uploads_dir.iterdir()):
         if not fpath.is_file() or fpath.name.startswith("."):
@@ -33,7 +31,7 @@ def rescan_library_on_disk(uploads_dir: Path, covers_dir: Path) -> Dict[str, int
         if ext not in Config.ALLOWED_AUDIO_EXTENSIONS:
             continue
 
-        existing = query_one("SELECT id FROM songs WHERE filename = ?", (fpath.name,))
+        existing = query_one("SELECT id FROM songs WHERE filename = ? AND user_id = ?", (fpath.name, user_id))
         if existing:
             continue
 
@@ -42,7 +40,7 @@ def rescan_library_on_disk(uploads_dir: Path, covers_dir: Path) -> Dict[str, int
             continue
 
         sha256_hex = hashlib.sha256(raw_bytes).hexdigest()
-        dup = query_one("SELECT id FROM songs WHERE file_hash = ?", (sha256_hex,))
+        dup = query_one("SELECT id FROM songs WHERE file_hash = ? AND user_id = ?", (sha256_hex, user_id))
         if dup:
             continue
 
@@ -58,10 +56,11 @@ def rescan_library_on_disk(uploads_dir: Path, covers_dir: Path) -> Dict[str, int
 
         song_id = execute_sql(
             """
-            INSERT INTO songs (title, artist, album, duration, filename, cover_filename, file_hash, file_size, mime_type, mood)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO songs (user_id, title, artist, album, duration, filename, cover_filename, file_hash, file_size, mime_type, mood)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
+                user_id,
                 meta["title"],
                 meta["artist"],
                 meta["album"],
@@ -89,14 +88,18 @@ def rescan_library_on_disk(uploads_dir: Path, covers_dir: Path) -> Dict[str, int
 
 def clear_entire_library(uploads_dir: Path, covers_dir: Path) -> None:
     """Remove all songs, playlists, favorites, history, palettes, and media files."""
+    execute_sql("DELETE FROM playlist_songs")
+    execute_sql("DELETE FROM playlists")
+    execute_sql("DELETE FROM favorites")
+    execute_sql("DELETE FROM history")
+    execute_sql("DELETE FROM palettes")
+    execute_sql("DELETE FROM songs")
     db = get_db()
-    db.execute("DELETE FROM playlist_songs")
-    db.execute("DELETE FROM playlists")
-    db.execute("DELETE FROM favorites")
-    db.execute("DELETE FROM history")
-    db.execute("DELETE FROM palettes")
-    db.execute("DELETE FROM songs")
-    db.commit()
+    if hasattr(db, "commit"):
+        try:
+            db.commit()
+        except Exception:
+            pass
 
     for folder in (uploads_dir, covers_dir):
         if folder.exists():

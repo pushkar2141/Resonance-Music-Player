@@ -12,6 +12,7 @@ import wave
 from pathlib import Path
 from typing import List, Tuple
 from config import Config
+from database.db import DEFAULT_DEMO_USER_ID
 from services.covers import generate_procedural_cover
 
 DEMO_TRACKS = [
@@ -116,10 +117,11 @@ def ensure_demo_tracks(force: bool = False) -> None:
             cur = conn.execute(
                 """
                 INSERT OR IGNORE INTO songs
-                  (title, artist, album, duration, filename, cover_filename, file_hash, file_size, mime_type, mood)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'audio/wav', ?)
+                  (user_id, title, artist, album, duration, filename, cover_filename, file_hash, file_size, mime_type, mood)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'audio/wav', ?)
                 """,
                 (
+                    DEFAULT_DEMO_USER_ID,
                     item["title"],
                     item["artist"],
                     item["album"],

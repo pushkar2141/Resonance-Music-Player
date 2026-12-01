@@ -1,20 +1,30 @@
-"""Songs REST API: list, search, sort, upload, HTTP Range stream, cover art, metadata edit, delete."""
+"""Songs REST API: list, search, sort, direct Supabase & local upload, HTTP Range stream, cover art, metadata edit, delete."""
+import hashlib
 import json
-from typing import Any, Dict, List
-from flask import Blueprint, jsonify, request, send_from_directory
+import uuid
+from typing import Any, Dict, List, Optional
+from flask import Blueprint, jsonify, redirect, request, send_from_directory
 from werkzeug.utils import secure_filename
 from config import Config
 from database.db import execute_sql, query_all, query_one
+from services.auth import get_current_user, login_required
 from services.covers import extract_embedded_cover, generate_procedural_cover
 from services.library import clear_entire_library, rescan_library_on_disk
 from services.metadata import extract_audio_metadata
-from services.validation import MIME_BY_EXT, validate_and_hash_upload
+from services.supabase_storage import (
+    create_signed_playback_url,
+    create_signed_upload_url,
+    delete_storage_object,
+    download_bytes_slice,
+    upload_bytes_direct,
+)
+from services.validation import MIME_BY_EXT, get_extension, validate_and_hash_upload
 
 songs_bp = Blueprint("songs", __name__)
 
 
 def _serialize_song(row: Dict[str, Any]) -> Dict[str, Any]:
-    """Attach computed URLs and cached palette info to a song row dict."""
+    """Attach computed URLs, storage paths, and cached palette info to a song row dict."""
     song_id = row["id"]
     palette = None
     if row.get("art_1"):
@@ -26,13 +36,16 @@ def _serialize_song(row: Dict[str, Any]) -> Dict[str, Any]:
         }
     return {
         "id": song_id,
+        "user_id": row.get("user_id"),
         "title": row["title"],
         "artist": row["artist"],
         "album": row["album"],
         "duration": float(row["duration"] or 0.0),
         "filename": row["filename"],
-        "cover_filename": row["cover_filename"],
-        "has_embedded_cover": bool(row["cover_filename"] and not str(row["cover_filename"]).endswith(".svg")),
+        "storage_path": row.get("storage_path"),
+        "cover_filename": row.get("cover_filename"),
+        "cover_storage_path": row.get("cover_storage_path"),
+        "has_embedded_cover": bool(row.get("cover_filename") and not str(row.get("cover_filename")).endswith(".svg")),
         "cover_url": f"/api/songs/{song_id}/cover",
         "stream_url": f"/api/songs/{song_id}/stream",
         "file_hash": row["file_hash"],
@@ -47,27 +60,37 @@ def _serialize_song(row: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def get_song_by_id(song_id: int):
-    """Fetch a single serialized song with favorite and palette joins."""
+def get_song_by_id(song_id: int, user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Fetch a single serialized song with favorite and palette joins scoped by user_id."""
+    params = [song_id]
+    user_clause = ""
+    if user_id:
+        user_clause = "AND s.user_id = ?"
+        params.append(user_id)
+
     row = query_one(
-        """
+        f"""
         SELECT
           s.*,
           CASE WHEN f.song_id IS NOT NULL THEN 1 ELSE 0 END AS is_favorite,
           p.art_1, p.art_2, p.art_3, p.is_procedural
         FROM songs s
-        LEFT JOIN favorites f ON f.song_id = s.id
+        LEFT JOIN favorites f ON f.song_id = s.id AND f.user_id = s.user_id
         LEFT JOIN palettes p ON p.song_id = s.id
-        WHERE s.id = ?
+        WHERE s.id = ? {user_clause}
         """,
-        (song_id,),
+        params,
     )
     return _serialize_song(row) if row else None
 
 
 @songs_bp.route("/api/songs", methods=["GET"])
 def list_songs():
-    """List songs with optional search query, mood filter, and sort order."""
+    """List songs scoped strictly to the authenticated user's private library."""
+    user = get_current_user()
+    if not user:
+        return jsonify({"songs": [], "error": "Authentication required.", "code": "AUTH_REQUIRED"}), 401
+
     q = (request.args.get("q") or "").strip()
     sort_by = request.args.get("sort", "created_at")
     sort_dir = "ASC" if request.args.get("dir", "desc").lower() == "asc" else "DESC"
@@ -82,8 +105,8 @@ def list_songs():
     }
     order_clause = f"{sort_col_map.get(sort_by, 's.created_at')} {sort_dir}, s.id DESC"
 
-    where_clauses: List[str] = []
-    params: List[Any] = []
+    where_clauses = ["s.user_id = ?"]
+    params: List[Any] = [user["id"]]
 
     if q:
         like_q = f"%{q}%"
@@ -94,7 +117,7 @@ def list_songs():
         where_clauses.append("s.mood LIKE ?")
         params.append(f"%{mood}%")
 
-    where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+    where_sql = f"WHERE {' AND '.join(where_clauses)}"
 
     rows = query_all(
         f"""
@@ -103,7 +126,7 @@ def list_songs():
           CASE WHEN f.song_id IS NOT NULL THEN 1 ELSE 0 END AS is_favorite,
           p.art_1, p.art_2, p.art_3, p.is_procedural
         FROM songs s
-        LEFT JOIN favorites f ON f.song_id = s.id
+        LEFT JOIN favorites f ON f.song_id = s.id AND f.user_id = s.user_id
         LEFT JOIN palettes p ON p.song_id = s.id
         {where_sql}
         ORDER BY {order_clause}
@@ -113,9 +136,170 @@ def list_songs():
     return jsonify({"songs": [_serialize_song(r) for r in rows]})
 
 
+@songs_bp.route("/api/songs/upload/authorize", methods=["POST"])
+@login_required
+def authorize_upload():
+    """
+    Authorize direct client upload to Supabase Storage in user's isolated directory.
+    Returns short-lived signed upload URL (PUT) if Supabase is configured.
+    """
+    user = get_current_user()
+    data = request.get_json(silent=True) or {}
+    orig_name = (data.get("filename") or "").strip()
+    file_size = int(data.get("file_size") or 0)
+    mime_type = data.get("mime_type") or "audio/mpeg"
+
+    ext = get_extension(orig_name)
+    if ext not in Config.ALLOWED_AUDIO_EXTENSIONS:
+        allowed_str = ", ".join(sorted(f".{e}" for e in Config.ALLOWED_AUDIO_EXTENSIONS))
+        return jsonify({"error": f"Unsupported format '.{ext}'. Allowed formats: {allowed_str}", "code": "INVALID_FORMAT"}), 400
+
+    if file_size <= 0:
+        return jsonify({"error": "File size must be greater than 0 bytes.", "code": "EMPTY_FILE"}), 400
+
+    if file_size > Config.MAX_CONTENT_LENGTH:
+        max_mb = Config.MAX_CONTENT_LENGTH // (1024 * 1024)
+        return jsonify({"error": f"File exceeds the {max_mb} MB upload limit.", "code": "FILE_TOO_LARGE"}), 413
+
+    if Config.USE_SUPABASE_STORAGE:
+        uuid_hex = uuid.uuid4().hex
+        safe_stem = secure_filename(orig_name.rsplit(".", 1)[0])[:48] or "track"
+        # User-namespaced object path
+        storage_path = f"users/{user['id']}/songs/{safe_stem}_{uuid_hex[:12]}.{ext}"
+
+        try:
+            signed_info = create_signed_upload_url(storage_path, upsert=False)
+            return jsonify({
+                "provider": "supabase",
+                "method": "PUT",
+                "signed_url": signed_info["signed_url"],
+                "token": signed_info["token"],
+                "storage_path": storage_path,
+                "headers": {
+                    "Content-Type": mime_type or MIME_BY_EXT.get(ext, "audio/mpeg")
+                }
+            })
+        except Exception as exc:
+            return jsonify({"error": f"Failed to authorize cloud storage upload: {str(exc)}", "code": "STORAGE_AUTH_ERROR"}), 502
+
+    # Fallback for local offline development without Supabase credentials
+    return jsonify({
+        "provider": "local",
+        "method": "POST",
+        "upload_url": "/api/songs/upload"
+    })
+
+
+@songs_bp.route("/api/songs/upload/complete", methods=["POST"])
+@login_required
+def complete_upload():
+    """
+    Finalize direct Supabase upload. Verifies ownership of storage_path,
+    extracts metadata, persists record into database, and returns the newly added song.
+    """
+    user = get_current_user()
+    data = request.get_json(silent=True) or {}
+    storage_path = (data.get("storage_path") or "").strip()
+    orig_name = (data.get("filename") or "track").strip()
+    file_size = int(data.get("file_size") or 0)
+    duration = float(data.get("duration") or 0.0)
+    title = (data.get("title") or "").strip()
+    artist = (data.get("artist") or "").strip()
+    album = (data.get("album") or "").strip()
+    ext = get_extension(orig_name)
+    mime_type = data.get("mime_type") or MIME_BY_EXT.get(ext, "audio/mpeg")
+
+    if not storage_path:
+        return jsonify({"error": "storage_path is required.", "code": "MISSING_STORAGE_PATH"}), 400
+
+    # Strict ownership verification on storage path
+    expected_prefix = f"users/{user['id']}/songs/"
+    if not storage_path.startswith(expected_prefix):
+        return jsonify({
+            "error": "Unauthorized storage path. You cannot register objects outside your private user directory.",
+            "code": "FORBIDDEN",
+        }), 403
+
+    file_hash = data.get("file_hash") or hashlib.sha256(f"{user['id']}:{storage_path}:{file_size}".encode()).hexdigest()
+
+    existing = query_one(
+        "SELECT id, title, artist FROM songs WHERE user_id = ? AND (file_hash = ? OR storage_path = ?)",
+        (user["id"], file_hash, storage_path)
+    )
+    if existing:
+        return jsonify({
+            "error": f"Duplicate of '{existing['title']}' by {existing['artist']}",
+            "code": "DUPLICATE_FILE",
+            "song": get_song_by_id(existing["id"], user_id=user["id"])
+        }), 409
+
+    meta_title = title or orig_name.rsplit(".", 1)[0]
+    meta_artist = artist or "Unknown Artist"
+    meta_album = album or "Single"
+    cover_filename = None
+    cover_storage_path = None
+
+    # Generate procedural cover artwork
+    cover_filename, proc_colors = generate_procedural_cover(
+        meta_title, meta_artist, Config.COVERS_DIR, file_hash
+    )
+
+    if Config.USE_SUPABASE_STORAGE and cover_filename:
+        local_cov = Config.COVERS_DIR / cover_filename
+        if local_cov.exists():
+            cover_storage_path = f"users/{user['id']}/covers/{cover_filename}"
+            upload_bytes_direct(cover_storage_path, local_cov.read_bytes(), "image/svg+xml")
+
+    stored_filename = storage_path.split("/")[-1]
+    mood_json = json.dumps(["Atmospheric"])
+
+    song_id = execute_sql(
+        """
+        INSERT INTO songs
+          (user_id, title, artist, album, duration, filename, storage_path, cover_filename,
+           cover_storage_path, file_hash, file_size, mime_type, mood)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            user["id"],
+            meta_title,
+            meta_artist,
+            meta_album,
+            duration,
+            stored_filename,
+            storage_path,
+            cover_filename,
+            cover_storage_path,
+            file_hash,
+            file_size,
+            mime_type,
+            mood_json,
+        ),
+    )
+
+    if proc_colors:
+        execute_sql(
+            """
+            INSERT INTO palettes (song_id, art_1, art_2, art_3, is_procedural)
+            VALUES (?, ?, ?, ?, 1)
+            ON CONFLICT(song_id) DO UPDATE SET
+              art_1 = EXCLUDED.art_1,
+              art_2 = EXCLUDED.art_2,
+              art_3 = EXCLUDED.art_3,
+              is_procedural = 1
+            """,
+            (song_id, proc_colors[0], proc_colors[1], proc_colors[2]),
+        )
+
+    new_song = get_song_by_id(song_id, user_id=user["id"])
+    return jsonify({"song": new_song}), 201
+
+
 @songs_bp.route("/api/songs/upload", methods=["POST"])
+@login_required
 def upload_songs():
-    """Validate, hash, extract metadata & cover, and store uploaded audio files."""
+    """Traditional multipart upload endpoint (scoped to current user)."""
+    user = get_current_user()
     files = request.files.getlist("files")
     if not files:
         single = request.files.get("file")
@@ -137,7 +321,10 @@ def upload_songs():
             errors.append({"filename": orig_name, "error": str(verr)})
             continue
 
-        existing = query_one("SELECT id, title, artist FROM songs WHERE file_hash = ?", (sha256_hex,))
+        existing = query_one(
+            "SELECT id, title, artist FROM songs WHERE user_id = ? AND file_hash = ?",
+            (user["id"], sha256_hex),
+        )
         if existing:
             duplicates.append(
                 {
@@ -153,8 +340,15 @@ def upload_songs():
         audio_path = Config.UPLOADS_DIR / stored_filename
         audio_path.write_bytes(raw_bytes)
 
+        storage_path = None
+        if Config.USE_SUPABASE_STORAGE:
+            target_sp = f"users/{user['id']}/songs/{stored_filename}"
+            if upload_bytes_direct(target_sp, raw_bytes, MIME_BY_EXT.get(ext, "audio/mpeg")):
+                storage_path = target_sp
+
         meta = extract_audio_metadata(audio_path, orig_name)
         cover_filename = extract_embedded_cover(audio_path, Config.COVERS_DIR, sha256_hex)
+        cover_storage_path = None
         is_proc = 0
         proc_colors = None
         if not cover_filename:
@@ -163,20 +357,33 @@ def upload_songs():
             )
             is_proc = 1
 
+        if Config.USE_SUPABASE_STORAGE and cover_filename:
+            cov_p = Config.COVERS_DIR / cover_filename
+            if cov_p.exists():
+                c_sp = f"users/{user['id']}/covers/{cover_filename}"
+                c_ext = cover_filename.rsplit(".", 1)[-1].lower()
+                c_mime = "image/svg+xml" if c_ext == "svg" else "image/jpeg"
+                if upload_bytes_direct(c_sp, cov_p.read_bytes(), c_mime):
+                    cover_storage_path = c_sp
+
         mime_type = MIME_BY_EXT.get(ext, "audio/mpeg")
         song_id = execute_sql(
             """
             INSERT INTO songs
-              (title, artist, album, duration, filename, cover_filename, file_hash, file_size, mime_type, mood)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              (user_id, title, artist, album, duration, filename, storage_path, cover_filename,
+               cover_storage_path, file_hash, file_size, mime_type, mood)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
+                user["id"],
                 meta["title"],
                 meta["artist"],
                 meta["album"],
                 meta["duration"],
                 stored_filename,
+                storage_path,
                 cover_filename,
+                cover_storage_path,
                 sha256_hex,
                 size_bytes,
                 mime_type,
@@ -187,13 +394,18 @@ def upload_songs():
         if is_proc and proc_colors:
             execute_sql(
                 """
-                INSERT OR REPLACE INTO palettes (song_id, art_1, art_2, art_3, is_procedural)
+                INSERT INTO palettes (song_id, art_1, art_2, art_3, is_procedural)
                 VALUES (?, ?, ?, ?, 1)
+                ON CONFLICT(song_id) DO UPDATE SET
+                  art_1 = EXCLUDED.art_1,
+                  art_2 = EXCLUDED.art_2,
+                  art_3 = EXCLUDED.art_3,
+                  is_procedural = 1
                 """,
                 (song_id, proc_colors[0], proc_colors[1], proc_colors[2]),
             )
 
-        uploaded.append(get_song_by_id(song_id))
+        uploaded.append(get_song_by_id(song_id, user_id=user["id"]))
 
     if not uploaded and duplicates and not errors:
         return (
@@ -234,10 +446,24 @@ def upload_songs():
 
 @songs_bp.route("/api/songs/<int:song_id>/stream", methods=["GET"])
 def stream_song(song_id: int):
-    """Stream audio with full HTTP 206 Partial Content Range support for desktop and mobile."""
-    row = query_one("SELECT filename, mime_type FROM songs WHERE id = ?", (song_id,))
+    """Stream audio with ownership verification, HTTP 206 Range support, or 307 signed cloud redirect."""
+    user = get_current_user()
+    if not user:
+        return jsonify({"error": "Authentication required to stream audio.", "code": "AUTH_REQUIRED"}), 401
+
+    # Verify song exists and belongs to the authenticated user
+    row = query_one(
+        "SELECT filename, mime_type, storage_path, user_id FROM songs WHERE id = ? AND user_id = ?",
+        (song_id, user["id"]),
+    )
     if not row:
-        return jsonify({"error": "Song not found.", "code": "NOT_FOUND"}), 404
+        return jsonify({"error": "Song not found in your private library.", "code": "NOT_FOUND"}), 404
+
+    storage_path = row.get("storage_path")
+    if storage_path and Config.USE_SUPABASE_STORAGE:
+        signed_url = create_signed_playback_url(storage_path, expires_in=7200)
+        if signed_url:
+            return redirect(signed_url, code=307)
 
     target_dir = Config.UPLOADS_DIR
     if not (target_dir / row["filename"]).exists():
@@ -245,7 +471,7 @@ def stream_song(song_id: int):
         if (fallback_dir / row["filename"]).exists():
             target_dir = fallback_dir
         else:
-            return jsonify({"error": "Audio file is missing from disk.", "code": "FILE_MISSING"}), 404
+            return jsonify({"error": "Audio file is missing from disk or storage.", "code": "FILE_MISSING"}), 404
 
     response = send_from_directory(
         target_dir,
@@ -259,12 +485,25 @@ def stream_song(song_id: int):
 
 @songs_bp.route("/api/songs/<int:song_id>/cover", methods=["GET"])
 def serve_cover(song_id: int):
-    """Serve extracted or procedural cover artwork for a song."""
-    row = query_one("SELECT title, artist, file_hash, cover_filename FROM songs WHERE id = ?", (song_id,))
-    if not row:
-        return jsonify({"error": "Song not found.", "code": "NOT_FOUND"}), 404
+    """Serve cover artwork directly or redirect to signed Supabase URL if cloud-stored (scoped to authenticated user)."""
+    user = get_current_user()
+    if not user:
+        return jsonify({"error": "Authentication required to view cover artwork.", "code": "AUTH_REQUIRED"}), 401
 
-    cover_filename = row["cover_filename"]
+    row = query_one(
+        "SELECT title, artist, file_hash, cover_filename, cover_storage_path FROM songs WHERE id = ? AND user_id = ?",
+        (song_id, user["id"]),
+    )
+    if not row:
+        return jsonify({"error": "Cover not found in your private library.", "code": "NOT_FOUND"}), 404
+
+    cover_storage_path = row.get("cover_storage_path")
+    if cover_storage_path and Config.USE_SUPABASE_STORAGE:
+        signed_url = create_signed_playback_url(cover_storage_path, expires_in=86400)
+        if signed_url:
+            return redirect(signed_url, code=307)
+
+    cover_filename = row.get("cover_filename")
     target_dir = Config.COVERS_DIR
     if not cover_filename or not (target_dir / cover_filename).exists():
         fallback_dir = Config.BASE_DIR / "covers"
@@ -296,11 +535,13 @@ def serve_cover(song_id: int):
 
 
 @songs_bp.route("/api/songs/<int:song_id>", methods=["PATCH"])
+@login_required
 def update_song_metadata(song_id: int):
     """Update a song's title, artist, album, or mood tags."""
-    existing = query_one("SELECT id FROM songs WHERE id = ?", (song_id,))
+    user = get_current_user()
+    existing = query_one("SELECT id FROM songs WHERE id = ? AND user_id = ?", (song_id, user["id"]))
     if not existing:
-        return jsonify({"error": "Song not found.", "code": "NOT_FOUND"}), 404
+        return jsonify({"error": "Song not found in your private library.", "code": "NOT_FOUND"}), 404
 
     data = request.get_json(silent=True) or {}
     updates = []
@@ -321,21 +562,33 @@ def update_song_metadata(song_id: int):
         params.append(mood_str)
 
     if updates:
-        params.append(song_id)
-        execute_sql(f"UPDATE songs SET {', '.join(updates)} WHERE id = ?", params)
+        params.extend([song_id, user["id"]])
+        execute_sql(f"UPDATE songs SET {', '.join(updates)} WHERE id = ? AND user_id = ?", params)
 
-    return jsonify({"song": get_song_by_id(song_id)})
+    return jsonify({"song": get_song_by_id(song_id, user_id=user["id"])})
 
 
 @songs_bp.route("/api/songs/<int:song_id>", methods=["DELETE"])
+@login_required
 def delete_song(song_id: int):
-    """Delete a song, its database associations, its audio file, and its cover file."""
-    row = query_one("SELECT id, filename, cover_filename FROM songs WHERE id = ?", (song_id,))
+    """Delete a song, its database associations, its audio file, and cloud storage objects."""
+    user = get_current_user()
+    row = query_one(
+        "SELECT id, filename, cover_filename, storage_path, cover_storage_path FROM songs WHERE id = ? AND user_id = ?",
+        (song_id, user["id"]),
+    )
     if not row:
-        return jsonify({"error": "Song not found.", "code": "NOT_FOUND"}), 404
+        return jsonify({"error": "Song not found in your private library.", "code": "NOT_FOUND"}), 404
 
-    execute_sql("DELETE FROM songs WHERE id = ?", (song_id,))
+    execute_sql("DELETE FROM songs WHERE id = ? AND user_id = ?", (song_id, user["id"]))
 
+    # Remove from Supabase Storage if cloud-hosted
+    if row.get("storage_path") and Config.USE_SUPABASE_STORAGE:
+        delete_storage_object(row["storage_path"])
+    if row.get("cover_storage_path") and Config.USE_SUPABASE_STORAGE:
+        delete_storage_object(row["cover_storage_path"])
+
+    # Remove local audio and cover files if present
     audio_path = Config.UPLOADS_DIR / row["filename"]
     if audio_path.exists():
         try:
@@ -343,7 +596,7 @@ def delete_song(song_id: int):
         except OSError:
             pass
 
-    if row["cover_filename"]:
+    if row.get("cover_filename"):
         cover_path = Config.COVERS_DIR / row["cover_filename"]
         if cover_path.exists():
             try:
@@ -355,6 +608,7 @@ def delete_song(song_id: int):
 
 
 @songs_bp.route("/api/songs/rescan", methods=["POST"])
+@login_required
 def rescan_library():
     """Rescan uploads directory for unindexed audio files."""
     stats = rescan_library_on_disk(Config.UPLOADS_DIR, Config.COVERS_DIR)
@@ -362,7 +616,26 @@ def rescan_library():
 
 
 @songs_bp.route("/api/songs/clear", methods=["POST"])
+@login_required
 def clear_library_route():
-    """Clear all songs, covers, playlists, favorites, and history."""
-    clear_entire_library(Config.UPLOADS_DIR, Config.COVERS_DIR)
+    """Clear all songs belonging strictly to the authenticated user."""
+    user = get_current_user()
+    # Find all songs for this user to remove cloud objects
+    rows = query_all("SELECT id, storage_path, cover_storage_path, filename, cover_filename FROM songs WHERE user_id = ?", (user["id"],))
+    for r in rows:
+        if r.get("storage_path") and Config.USE_SUPABASE_STORAGE:
+            delete_storage_object(r["storage_path"])
+        if r.get("cover_storage_path") and Config.USE_SUPABASE_STORAGE:
+            delete_storage_object(r["cover_storage_path"])
+        audio_p = Config.UPLOADS_DIR / r["filename"]
+        if audio_p.exists():
+            try:
+                audio_p.unlink()
+            except OSError:
+                pass
+
+    execute_sql("DELETE FROM songs WHERE user_id = ?", (user["id"],))
+    execute_sql("DELETE FROM playlists WHERE user_id = ?", (user["id"],))
+    execute_sql("DELETE FROM favorites WHERE user_id = ?", (user["id"],))
+    execute_sql("DELETE FROM history WHERE user_id = ?", (user["id"],))
     return jsonify({"status": "ok", "cleared": True})

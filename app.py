@@ -25,12 +25,13 @@ def create_app() -> Flask:
     Config.ensure_directories()
     init_db()
 
-    # Seed initial demo library if empty (Phase 4+ seed_demo service)
-    try:
-        from services.seed_demo import ensure_demo_tracks
-        ensure_demo_tracks()
-    except Exception as e:
-        app.logger.warning("Demo tracks seeding skipped: %s", e)
+    # Seed initial demo library if empty in local SQLite development
+    if not Config.USE_POSTGRES:
+        try:
+            from services.seed_demo import ensure_demo_tracks
+            ensure_demo_tracks()
+        except Exception as e:
+            app.logger.warning("Demo tracks seeding skipped: %s", e)
 
     app = Flask(
         __name__,
@@ -41,6 +42,12 @@ def create_app() -> Flask:
 
     # Register teardown handler
     app.teardown_appcontext(close_db)
+
+    # Initialize request user and PostgreSQL transaction context before any route runs
+    @app.before_request
+    def load_request_user():
+        from services.auth import get_current_user
+        get_current_user()
 
     # Security and Range-friendly headers
     @app.after_request
@@ -95,6 +102,7 @@ def create_app() -> Flask:
 
     # Dynamically register API blueprints as phases are built
     for mod_name, bp_name in [
+        ("routes.auth", "auth_bp"),
         ("routes.songs", "songs_bp"),
         ("routes.favorites", "favorites_bp"),
         ("routes.playlists", "playlists_bp"),

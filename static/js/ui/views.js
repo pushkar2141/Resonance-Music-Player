@@ -28,6 +28,7 @@ export function renderEmptyLibraryState(
   title = 'Your Liquid Crystal Sanctuary Awaits',
   subtitle = 'Upload your personal audio files (MP3, FLAC, WAV, OGG, M4A, AAC, OPUS) to experience six Liquid Crystal color palettes, adaptive artwork lighting, 10-band studio equalization, and real-time spectrum visualization.'
 ) {
+  const user = PlayerStore.state.user;
   return `
     <div class="glass-g2 hairline-gradient-border empty-state-card">
       <div class="empty-state-icon">
@@ -36,10 +37,21 @@ export function renderEmptyLibraryState(
       <h2 class="text-title-md">${escapeHtml(title)}</h2>
       <p class="text-body text-secondary">${escapeHtml(subtitle)}</p>
       <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:12px; margin-top:8px;">
-        <button type="button" class="btn btn-primary btn-lg" data-action="open-upload">
-          <svg><use href="#i-upload"/></svg>
-          <span>Upload Audio Files</span>
-        </button>
+        ${!user ? `
+          <button type="button" class="btn btn-primary btn-lg" data-action="open-auth-modal">
+            <svg><use href="#i-user"/></svg>
+            <span>Sign In / Create Account</span>
+          </button>
+          <button type="button" class="btn btn-glass btn-lg" data-action="quick-demo-login">
+            <svg><use href="#i-sparkles"/></svg>
+            <span>Try Demo Mode</span>
+          </button>
+        ` : `
+          <button type="button" class="btn btn-primary btn-lg" data-action="open-upload">
+            <svg><use href="#i-upload"/></svg>
+            <span>Upload Audio Files</span>
+          </button>
+        `}
       </div>
     </div>
   `;

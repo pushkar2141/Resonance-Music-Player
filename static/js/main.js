@@ -1,7 +1,7 @@
 /**
  * Resonance — Complete Main Application Controller ("Liquid Crystal" Edition)
  */
-import { apiRequest } from './core/api.js';
+import { apiRequest, getMe, login, loginDemo, logout, register } from './core/api.js';
 import { Router } from './core/router.js';
 import { PlayerStore } from './core/store.js';
 import { renderEqualizerModal } from './eq/equalizer.js';
@@ -53,7 +53,33 @@ async function persistSettings(partial) {
   } catch (_e) {}
 }
 
+function updateAuthUI(user) {
+  const label = document.getElementById('user-display-label');
+  const popName = document.getElementById('user-popover-name');
+  const popEmail = document.getElementById('user-popover-email');
+  const signoutBtn = document.getElementById('btn-user-signout');
+
+  if (user) {
+    if (label) label.textContent = user.display_name.length > 14 ? `${user.display_name.slice(0, 12)}…` : user.display_name;
+    if (popName) popName.textContent = user.display_name;
+    if (popEmail) popEmail.textContent = user.email;
+    if (signoutBtn) signoutBtn.style.display = 'flex';
+  } else {
+    if (label) label.textContent = 'Sign In';
+    if (popName) popName.textContent = 'Guest';
+    if (popEmail) popEmail.textContent = 'Sign in to access your private library';
+    if (signoutBtn) signoutBtn.style.display = 'none';
+  }
+}
+
 async function refreshLibraryData() {
+  if (!PlayerStore.state.user) {
+    PlayerStore.setSongs([]);
+    PlayerStore.setPlaylists([]);
+    PlayerStore.setHistory([]);
+    PlayerStore.setDiscover(null);
+    return;
+  }
   try {
     const [songsRes, plRes, histRes, discRes] = await Promise.all([
       apiRequest('/api/songs'),
@@ -66,7 +92,12 @@ async function refreshLibraryData() {
     PlayerStore.setHistory(histRes.history || []);
     PlayerStore.setDiscover(discRes || null);
   } catch (err) {
-    console.error('Failed to load library data:', err);
+    if (err.status === 401) {
+      PlayerStore.clearUser();
+      updateAuthUI(null);
+    } else {
+      console.error('Failed to load library data:', err);
+    }
   }
 }
 
@@ -355,6 +386,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
+  // 1.5. Fetch Authenticated User Session
+  try {
+    const meRes = await getMe();
+    if (meRes && meRes.authenticated && meRes.user) {
+      PlayerStore.setUser(meRes.user);
+      updateAuthUI(meRes.user);
+    } else {
+      updateAuthUI(null);
+    }
+  } catch (_e) {
+    updateAuthUI(null);
+  }
+
   // 2. Fetch SQLite settings & library data
   try {
     const sRes = await apiRequest('/api/settings');
@@ -453,6 +497,113 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     });
   }
+
+  // 5.5. Multi-User Authentication Handlers
+  const tabLogin = document.getElementById('tab-auth-login');
+  const tabRegister = document.getElementById('tab-auth-register');
+  const formLogin = document.getElementById('form-auth-login');
+  const formRegister = document.getElementById('form-auth-register');
+  const alertBox = document.getElementById('auth-alert-box');
+
+  function setAuthTab(tab) {
+    if (alertBox) alertBox.style.display = 'none';
+    if (tab === 'register') {
+      tabRegister?.classList.add('is-active');
+      tabLogin?.classList.remove('is-active');
+      if (formRegister) formRegister.style.display = 'flex';
+      if (formLogin) formLogin.style.display = 'none';
+    } else {
+      tabLogin?.classList.add('is-active');
+      tabRegister?.classList.remove('is-active');
+      if (formLogin) formLogin.style.display = 'flex';
+      if (formRegister) formRegister.style.display = 'none';
+    }
+  }
+
+  function showAuthAlert(msg) {
+    if (alertBox) {
+      alertBox.textContent = msg;
+      alertBox.style.display = 'block';
+    }
+  }
+
+  if (tabLogin) tabLogin.addEventListener('click', () => setAuthTab('login'));
+  if (tabRegister) tabRegister.addEventListener('click', () => setAuthTab('register'));
+
+  if (formLogin) {
+    formLogin.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = document.getElementById('login-email-input').value.trim();
+      const pass = document.getElementById('login-password-input').value;
+      const submitBtn = document.getElementById('btn-submit-login');
+      if (submitBtn) submitBtn.disabled = true;
+
+      try {
+        const res = await login(email, pass);
+        PlayerStore.setUser(res.user);
+        updateAuthUI(res.user);
+        closeAllModals();
+        showToast(res.message || 'Signed in successfully', 'success');
+        await refreshLibraryData();
+        renderCurrentRoute();
+      } catch (err) {
+        showAuthAlert(err.message || 'Invalid email or password.');
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+  }
+
+  if (formRegister) {
+    formRegister.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = document.getElementById('reg-name-input').value.trim();
+      const email = document.getElementById('reg-email-input').value.trim();
+      const pass = document.getElementById('reg-password-input').value;
+      const submitBtn = document.getElementById('btn-submit-register');
+      if (submitBtn) submitBtn.disabled = true;
+
+      try {
+        const res = await register(email, pass, name);
+        PlayerStore.setUser(res.user);
+        updateAuthUI(res.user);
+        closeAllModals();
+        showToast(res.message || 'Account created successfully', 'success');
+        await refreshLibraryData();
+        renderCurrentRoute();
+      } catch (err) {
+        showAuthAlert(err.message || 'Registration failed.');
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+  }
+
+  const demoBtn = document.getElementById('btn-auth-quick-demo');
+  if (demoBtn) {
+    demoBtn.addEventListener('click', async () => {
+      try {
+        const res = await loginDemo();
+        PlayerStore.setUser(res.user);
+        updateAuthUI(res.user);
+        closeAllModals();
+        showToast('Signed in as Demo Listener', 'success');
+        await refreshLibraryData();
+        renderCurrentRoute();
+      } catch (err) {
+        showAuthAlert(err.message || 'Demo login unavailable.');
+      }
+    });
+  }
+
+  // Close user dropdown popover when clicking anywhere outside
+  document.addEventListener('click', (e) => {
+    const popover = document.getElementById('user-dropdown-popover');
+    const wrapper = document.getElementById('user-account-wrapper');
+    if (popover && wrapper && !wrapper.contains(e.target)) {
+      popover.style.display = 'none';
+    }
+  });
 
   // 6. Hover Live Preview in Settings -> Appearance (Decision A3)
   document.addEventListener('mouseover', (e) => {
@@ -731,9 +882,57 @@ document.addEventListener('DOMContentLoaded', async () => {
         break;
       }
 
+      // Authentication Actions
+      case 'toggle-auth-menu': {
+        if (PlayerStore.state.user) {
+          const popover = document.getElementById('user-dropdown-popover');
+          if (popover) {
+            popover.style.display = popover.style.display === 'block' ? 'none' : 'block';
+          }
+        } else {
+          openModal('modal-auth');
+        }
+        break;
+      }
+
+      case 'auth-logout': {
+        await logout();
+        PlayerStore.clearUser();
+        updateAuthUI(null);
+        const popover = document.getElementById('user-dropdown-popover');
+        if (popover) popover.style.display = 'none';
+        AudioEngine.pause();
+        showToast('Signed out successfully', 'info');
+        renderCurrentRoute();
+        break;
+      }
+
+      case 'open-auth-modal':
+        openModal('modal-auth');
+        break;
+
+      case 'quick-demo-login': {
+        try {
+          const res = await loginDemo();
+          PlayerStore.setUser(res.user);
+          updateAuthUI(res.user);
+          showToast('Signed in as Demo Listener', 'success');
+          await refreshLibraryData();
+          renderCurrentRoute();
+        } catch (err) {
+          showToast(err.message || 'Demo login unavailable', 'error');
+        }
+        break;
+      }
+
       // Modals & Overlays
       case 'open-upload':
-        openModal('modal-upload');
+        if (!PlayerStore.state.user) {
+          openModal('modal-auth');
+          showToast('Please sign in to upload music to your private library', 'info');
+        } else {
+          openModal('modal-upload');
+        }
         break;
 
       case 'open-eq':

@@ -1,8 +1,9 @@
-"""Playlists REST API: CRUD, add/remove tracks, reorder tracks, and 2x2 mosaic covers."""
+"""Playlists REST API: CRUD, add/remove tracks, reorder tracks, and 2x2 mosaic covers scoped to user."""
 from typing import Any, Dict, List
 from flask import Blueprint, jsonify, request
 from database.db import execute_sql, get_db, query_all, query_one
 from routes.songs import _serialize_song
+from services.auth import get_current_user, login_required
 
 playlists_bp = Blueprint("playlists", __name__)
 
@@ -23,6 +24,7 @@ def _serialize_playlist_summary(pl_row: Dict[str, Any]) -> Dict[str, Any]:
     covers = [f"/api/songs/{r['id']}/cover" for r in song_rows[:4]]
     return {
         "id": pid,
+        "user_id": pl_row.get("user_id"),
         "name": pl_row["name"],
         "description": pl_row["description"] or "",
         "song_count": len(song_rows),
@@ -34,14 +36,23 @@ def _serialize_playlist_summary(pl_row: Dict[str, Any]) -> Dict[str, Any]:
 
 @playlists_bp.route("/api/playlists", methods=["GET"])
 def list_playlists():
-    """Return all playlists with track counts and mosaic cover URLs."""
-    rows = query_all("SELECT * FROM playlists ORDER BY updated_at DESC, id DESC")
+    """Return all playlists belonging to the authenticated user."""
+    user = get_current_user()
+    if not user:
+        return jsonify({"playlists": [], "error": "Authentication required.", "code": "AUTH_REQUIRED"}), 401
+
+    rows = query_all(
+        "SELECT * FROM playlists WHERE user_id = ? ORDER BY updated_at DESC, id DESC",
+        (user["id"],),
+    )
     return jsonify({"playlists": [_serialize_playlist_summary(r) for r in rows]})
 
 
 @playlists_bp.route("/api/playlists", methods=["POST"])
+@login_required
 def create_playlist():
-    """Create a new playlist."""
+    """Create a new playlist for the authenticated user."""
+    user = get_current_user()
     data = request.get_json(silent=True) or {}
     name = (data.get("name") or "").strip()
     description = (data.get("description") or "").strip()
@@ -49,19 +60,23 @@ def create_playlist():
         return jsonify({"error": "Playlist name is required.", "code": "INVALID_NAME"}), 400
 
     pid = execute_sql(
-        "INSERT INTO playlists (name, description) VALUES (?, ?)",
-        (name[:80], description[:240]),
+        "INSERT INTO playlists (user_id, name, description) VALUES (?, ?, ?)",
+        (user["id"], name[:80], description[:240]),
     )
-    row = query_one("SELECT * FROM playlists WHERE id = ?", (pid,))
+    row = query_one("SELECT * FROM playlists WHERE id = ? AND user_id = ?", (pid, user["id"]))
     return jsonify({"playlist": _serialize_playlist_summary(row)}), 201
 
 
 @playlists_bp.route("/api/playlists/<int:playlist_id>", methods=["GET"])
 def get_playlist_detail(playlist_id: int):
-    """Return a playlist along with its ordered songs."""
-    row = query_one("SELECT * FROM playlists WHERE id = ?", (playlist_id,))
+    """Return a playlist along with its ordered songs for the authenticated user."""
+    user = get_current_user()
+    if not user:
+        return jsonify({"error": "Authentication required.", "code": "AUTH_REQUIRED"}), 401
+
+    row = query_one("SELECT * FROM playlists WHERE id = ? AND user_id = ?", (playlist_id, user["id"]))
     if not row:
-        return jsonify({"error": "Playlist not found.", "code": "NOT_FOUND"}), 404
+        return jsonify({"error": "Playlist not found in your private library.", "code": "NOT_FOUND"}), 404
 
     summary = _serialize_playlist_summary(row)
     song_rows = query_all(
@@ -72,24 +87,26 @@ def get_playlist_detail(playlist_id: int):
           CASE WHEN f.song_id IS NOT NULL THEN 1 ELSE 0 END AS is_favorite,
           p.art_1, p.art_2, p.art_3, p.is_procedural
         FROM playlist_songs ps
-        JOIN songs s ON s.id = ps.song_id
-        LEFT JOIN favorites f ON f.song_id = s.id
+        JOIN songs s ON s.id = ps.song_id AND s.user_id = ?
+        LEFT JOIN favorites f ON f.song_id = s.id AND f.user_id = ?
         LEFT JOIN palettes p ON p.song_id = s.id
         WHERE ps.playlist_id = ?
         ORDER BY ps.position ASC, ps.id ASC
         """,
-        (playlist_id,),
+        (user["id"], user["id"], playlist_id),
     )
     summary["songs"] = [_serialize_song(r) for r in song_rows]
     return jsonify({"playlist": summary})
 
 
 @playlists_bp.route("/api/playlists/<int:playlist_id>", methods=["PATCH", "PUT"])
+@login_required
 def update_playlist(playlist_id: int):
-    """Rename or update description of a playlist."""
-    row = query_one("SELECT * FROM playlists WHERE id = ?", (playlist_id,))
+    """Rename or update description of a playlist belonging to user."""
+    user = get_current_user()
+    row = query_one("SELECT * FROM playlists WHERE id = ? AND user_id = ?", (playlist_id, user["id"]))
     if not row:
-        return jsonify({"error": "Playlist not found.", "code": "NOT_FOUND"}), 404
+        return jsonify({"error": "Playlist not found in your private library.", "code": "NOT_FOUND"}), 404
 
     data = request.get_json(silent=True) or {}
     name = (data.get("name") or row["name"]).strip()
@@ -99,32 +116,36 @@ def update_playlist(playlist_id: int):
         """
         UPDATE playlists
         SET name = ?, description = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
-        WHERE id = ?
+        WHERE id = ? AND user_id = ?
         """,
-        (name[:80], description[:240], playlist_id),
+        (name[:80], description[:240], playlist_id, user["id"]),
     )
-    updated = query_one("SELECT * FROM playlists WHERE id = ?", (playlist_id,))
+    updated = query_one("SELECT * FROM playlists WHERE id = ? AND user_id = ?", (playlist_id, user["id"]))
     return jsonify({"playlist": _serialize_playlist_summary(updated)})
 
 
 @playlists_bp.route("/api/playlists/<int:playlist_id>", methods=["DELETE"])
+@login_required
 def delete_playlist(playlist_id: int):
-    """Delete a playlist."""
-    row = query_one("SELECT id FROM playlists WHERE id = ?", (playlist_id,))
+    """Delete a playlist belonging to the authenticated user."""
+    user = get_current_user()
+    row = query_one("SELECT id FROM playlists WHERE id = ? AND user_id = ?", (playlist_id, user["id"]))
     if not row:
-        return jsonify({"error": "Playlist not found.", "code": "NOT_FOUND"}), 404
+        return jsonify({"error": "Playlist not found in your private library.", "code": "NOT_FOUND"}), 404
 
-    execute_sql("DELETE FROM playlists WHERE id = ?", (playlist_id,))
+    execute_sql("DELETE FROM playlists WHERE id = ? AND user_id = ?", (playlist_id, user["id"]))
     return jsonify({"deleted": True, "id": playlist_id})
 
 
 @playlists_bp.route("/api/playlists/<int:playlist_id>/tracks", methods=["POST"])
 @playlists_bp.route("/api/playlists/<int:playlist_id>/songs", methods=["POST"])
+@login_required
 def add_track_to_playlist(playlist_id: int):
-    """Add one or more songs to a playlist."""
-    pl = query_one("SELECT id FROM playlists WHERE id = ?", (playlist_id,))
+    """Add one or more songs to a playlist, verifying song ownership."""
+    user = get_current_user()
+    pl = query_one("SELECT id FROM playlists WHERE id = ? AND user_id = ?", (playlist_id, user["id"]))
     if not pl:
-        return jsonify({"error": "Playlist not found.", "code": "NOT_FOUND"}), 404
+        return jsonify({"error": "Playlist not found in your private library.", "code": "NOT_FOUND"}), 404
 
     data = request.get_json(silent=True) or {}
     song_ids: List[int] = []
@@ -144,6 +165,11 @@ def add_track_to_playlist(playlist_id: int):
 
     added = 0
     for sid in song_ids:
+        # Verify that song belongs to user
+        s_check = query_one("SELECT id FROM songs WHERE id = ? AND user_id = ?", (sid, user["id"]))
+        if not s_check:
+            continue
+
         existing = query_one(
             "SELECT id FROM playlist_songs WHERE playlist_id = ? AND song_id = ?",
             (playlist_id, sid),
@@ -157,44 +183,60 @@ def add_track_to_playlist(playlist_id: int):
             added += 1
 
     execute_sql(
-        "UPDATE playlists SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?",
-        (playlist_id,),
+        "UPDATE playlists SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ? AND user_id = ?",
+        (playlist_id, user["id"]),
     )
     return jsonify({"added": added, "playlist_id": playlist_id})
 
 
 @playlists_bp.route("/api/playlists/<int:playlist_id>/tracks/<int:song_id>", methods=["DELETE"])
 @playlists_bp.route("/api/playlists/<int:playlist_id>/songs/<int:song_id>", methods=["DELETE"])
+@login_required
 def remove_track_from_playlist(playlist_id: int, song_id: int):
-    """Remove a song from a playlist."""
+    """Remove a song from a playlist belonging to user."""
+    user = get_current_user()
+    pl = query_one("SELECT id FROM playlists WHERE id = ? AND user_id = ?", (playlist_id, user["id"]))
+    if not pl:
+        return jsonify({"error": "Playlist not found in your private library.", "code": "NOT_FOUND"}), 404
+
     execute_sql(
         "DELETE FROM playlist_songs WHERE playlist_id = ? AND song_id = ?",
         (playlist_id, song_id),
     )
     execute_sql(
-        "UPDATE playlists SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?",
-        (playlist_id,),
+        "UPDATE playlists SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ? AND user_id = ?",
+        (playlist_id, user["id"]),
     )
     return jsonify({"removed": True, "playlist_id": playlist_id, "song_id": song_id})
 
 
 @playlists_bp.route("/api/playlists/<int:playlist_id>/reorder", methods=["PUT", "POST"])
+@login_required
 def reorder_playlist_tracks(playlist_id: int):
-    """Update the ordered list of song_ids in a playlist."""
+    """Update the ordered list of song_ids in a playlist belonging to user."""
+    user = get_current_user()
+    pl = query_one("SELECT id FROM playlists WHERE id = ? AND user_id = ?", (playlist_id, user["id"]))
+    if not pl:
+        return jsonify({"error": "Playlist not found in your private library.", "code": "NOT_FOUND"}), 404
+
     data = request.get_json(silent=True) or {}
     song_ids = data.get("song_ids") or []
     if not isinstance(song_ids, list):
         return jsonify({"error": "song_ids must be an array.", "code": "INVALID_ORDER"}), 400
 
-    db = get_db()
     for idx, sid in enumerate(song_ids):
-        db.execute(
+        execute_sql(
             "UPDATE playlist_songs SET position = ? WHERE playlist_id = ? AND song_id = ?",
             (idx, playlist_id, int(sid)),
         )
-    db.execute(
-        "UPDATE playlists SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?",
-        (playlist_id,),
+    execute_sql(
+        "UPDATE playlists SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ? AND user_id = ?",
+        (playlist_id, user["id"]),
     )
-    db.commit()
+    db = get_db()
+    if hasattr(db, "commit"):
+        try:
+            db.commit()
+        except Exception:
+            pass
     return jsonify({"reordered": True, "playlist_id": playlist_id})

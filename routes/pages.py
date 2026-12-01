@@ -23,14 +23,16 @@ def styleguide():
 def health():
     """Return server and database health status."""
     row = query_one("SELECT COUNT(*) AS count FROM songs")
-    palette_row = query_one("SELECT value FROM settings WHERE key = ?", ("palette",))
-    mode_row = query_one("SELECT value FROM settings WHERE key = ?", ("theme_mode",))
+    palette_row = query_one("SELECT value FROM settings WHERE key = ? LIMIT 1", ("palette",))
+    mode_row = query_one("SELECT value FROM settings WHERE key = ? LIMIT 1", ("theme_mode",))
     return jsonify(
         {
             "status": "ok",
             "app": Config.APP_NAME,
             "tagline": Config.TAGLINE,
             "edition": "Liquid Crystal",
+            "database_type": "postgresql" if Config.USE_POSTGRES else "sqlite",
+            "cloud_storage": "supabase" if Config.USE_SUPABASE_STORAGE else "local",
             "songs_count": row["count"] if row else 0,
             "default_palette": palette_row["value"] if palette_row else "ice",
             "default_mode": mode_row["value"] if mode_row else "light",

@@ -5,7 +5,8 @@
 class Store {
   constructor() {
     this.state = {
-      // Library Data
+      // User & Library Data
+      user: null,
       songs: [],
       favorites: new Set(),
       playlists: [],
@@ -93,6 +94,30 @@ class Store {
         console.error('Store subscriber error:', err);
       }
     }
+  }
+
+  setUser(user) {
+    this.state.user = user;
+    this.emit('user');
+  }
+
+  clearUser() {
+    this.state.user = null;
+    this.state.songs = [];
+    this.state.favorites = new Set();
+    this.state.playlists = [];
+    this.state.history = [];
+    this.state.discover = null;
+    this.state.currentSong = null;
+    this.state.isPlaying = false;
+    this.state.queue = [];
+    this.state.originalQueue = [];
+    this.state.queueIndex = -1;
+    this.emit('user');
+    this.emit('songs');
+    this.emit('playlists');
+    this.emit('favorites');
+    this.emit('history');
   }
 
   setSongs(songs) {

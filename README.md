@@ -57,30 +57,97 @@ python app.py
 
 ---
 
-## ☁️ Deploying to Vercel
+## ☁️ Production Architecture (Vercel + Supabase)
 
-Resonance is pre-configured for **Vercel Serverless Functions** (`api/index.py` + `vercel.json`):
+Resonance features a **multi-user cloud storage & database architecture**:
+- **Public Multi-User Isolation:** Each user has their own completely isolated music library, playlists, favorites, listening history, and personal settings. User B can never list, stream, edit, or delete User A's songs.
+- **Secure Authentication:** Built-in registration, login, logout, and session management using cryptographic password hashing (`scrypt`), secure `HttpOnly` `SameSite=Lax` cookies, and bearer tokens.
+- **Local Development / Offline:** Automatically uses local **SQLite** (`database/resonance.db`) and local disk storage (`uploads/`). Supports instant one-click demo login or local user registration. Zero configuration required.
+- **Production (Vercel):** Seamlessly connects to **Supabase Storage** and **Supabase PostgreSQL** with database **Row Level Security (RLS)** policies enabled on all tables.
 
-### Option 1: Deploy via GitHub (Recommended)
-1. Push this project folder to a repository on **GitHub**, **GitLab**, or **Bitbucket**.
-2. Go to [vercel.com](https://vercel.com) and log in.
-3. Click **"Add New..." → "Project"**, then import your repository.
-4. Leave the Framework Preset as **"Other"** (Vercel automatically detects `vercel.json` and `api/index.py`).
-5. Click **"Deploy"**. Vercel will install dependencies from `requirements.txt` and launch your serverless app!
+### 🌟 Solving the Vercel 4.5 MB Payload Limit (Direct-to-Cloud Uploads)
+Vercel Serverless Functions enforce a strict **4.5 MB HTTP request body limit**. To support audio files up to **150 MB**:
+1. **Authorization:** The browser requests a short-lived signed upload URL from `/api/songs/upload/authorize` with audio metadata and MIME validation. The backend generates a user-scoped storage path: `users/<user_id>/songs/<safe_filename>_<uuid>.<ext>`.
+2. **Direct Browser Upload:** The browser uploads the raw binary audio file directly to Supabase Storage via `PUT` with progress tracking (`upload-ui.js` / `api.js`). Audio data **never passes through Vercel's serverless function**, completely bypassing the 4.5 MB payload limit.
+3. **Completion & Security Verification:** The browser notifies `/api/songs/upload/complete`. The backend verifies that the storage path strictly belongs to the authenticated user's directory (`users/<user_id>/songs/`), preventing path hijacking, extracts metadata, and creates records in PostgreSQL.
+4. **Range Streaming & Ownership Checks:** When streaming (`/api/songs/<id>/stream`), Resonance verifies song ownership and issues a secure HTTP `307 Temporary Redirect` to a short-lived signed Supabase URL, enabling native HTTP `206 Partial Content` seeking.
 
-### Option 2: Deploy via Vercel CLI
-From this directory (`Resonance-Music-Player`):
-```bash
-npx vercel
+---
+
+## 🔒 Multi-User Security & Row Level Security (RLS)
+
+1. **Authentication Endpoints:**
+   - `POST /api/auth/register` — Create account with email, password (min 8 chars), display name.
+   - `POST /api/auth/login` — Sign in with email and password.
+   - `POST /api/auth/demo` — Quick sign-in as Demo Listener for instant previewing.
+   - `POST /api/auth/logout` — Invalidate session and clear cookies.
+   - `GET /api/auth/me` — Return active user profile.
+2. **Private Storage Namespacing:**
+   - Audio files: `users/<user_id>/songs/<filename>_<uuid>.<ext>`
+   - Artwork files: `users/<user_id>/covers/<filename>.svg`
+3. **Database RLS Policies:**
+   - `users`, `songs`, `favorites`, `playlists`, `playlist_songs`, `history`, and `settings` all enforce Row Level Security in PostgreSQL (`database/postgres_schema.sql`).
+   - Flask backend sets `SET LOCAL app.current_user_id` and enforces `WHERE user_id = %s` on all queries.
+
+---
+
+## 🚀 Supabase & Vercel Setup Guide
+
+### Step 1: Create a Supabase Project
+1. Go to [supabase.com](https://supabase.com) and create a free project.
+2. In the Supabase Dashboard, go to **Project Settings → Database** to find your **PostgreSQL Connection String (`URI`)**.
+3. In **Project Settings → API**, find your:
+   - **Project URL** (`https://<project-ref>.supabase.co`)
+   - **Service Role Secret Key** (`service_role` — keep this strictly server-side).
+
+### Step 2: Create the Storage Bucket & Configure CORS
+1. In Supabase Dashboard, navigate to **Storage** and click **New Bucket**:
+   - Name: `resonance-audio` (or your preferred name)
+   - Public bucket: **Disabled (Private)**
+2. In **Storage → Settings / Policies**, configure CORS so your browser can upload directly to Supabase:
+```json
+[
+  {
+    "allowedOrigins": ["*"],
+    "allowedHeaders": ["*"],
+    "allowedMethods": ["GET", "POST", "PUT", "DELETE", "HEAD"],
+    "maxAgeSeconds": 3600
+  }
+]
 ```
-Follow the interactive prompts to link and deploy to your Vercel account.
 
-> [!NOTE]
-> **Serverless & Storage on Vercel:**
-> - Vercel Serverless runs on a read-only filesystem with an ephemeral `/tmp` directory.
-> - Resonance automatically copies the bundled SQLite database (`database/resonance.db`), preloaded demo tracks, and cover art to `/tmp/resonance/` on cold start.
-> - All bundled tracks, the Liquid Crystal UI, 6 color palettes, 10-band equalizer, visualizers, and themes will work immediately in production.
-> - Any *new* audio files uploaded through the web UI on a live Vercel deployment are stored in `/tmp` and reset when the serverless function cold-starts. For permanent live cloud storage of user uploads, connect a cloud bucket (e.g. AWS S3, Cloudflare R2, or Vercel Blob) or deploy to a persistent container host like **Render**, **Railway**, or **Fly.io** with persistent disk.
+### Step 3: Run the Database Schema
+1. Open the **SQL Editor** in your Supabase dashboard.
+2. Open [database/postgres_schema.sql](file:///e:/pukki/Resonance/Resonance-Music-Player/database/postgres_schema.sql) in this repository.
+3. Paste the contents into the SQL Editor and click **Run**. This creates the `songs`, `favorites`, `playlists`, `playlist_songs`, `listening_history`, and `settings` tables with full index coverage.
+
+### Step 4 (Optional): Migrate Existing Local SQLite Library to Supabase
+If you have local songs or playlists in `resonance.db` that you want in Supabase:
+1. Configure your `.env` file locally (copy from `.env.example`).
+2. Run the migration script:
+```bash
+python services/migrate_to_postgres.py
+```
+This transfers all songs, favorites, playlists, and settings to PostgreSQL and uploads local audio/cover files to Supabase Storage.
+
+### Step 5: Configure Environment Variables in Vercel
+In your Vercel Project Dashboard (**Settings → Environment Variables**), add the following:
+
+| Variable | Description | Example / Default |
+|---|---|---|
+| `SUPABASE_URL` | Your Supabase project URL | `https://xyzproject.supabase.co` |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase service-role secret key (kept private) | `eyJhbGciOi...` |
+| `SUPABASE_STORAGE_BUCKET` | Name of your private audio bucket | `resonance-audio` |
+| `DATABASE_URL` | PostgreSQL connection URI | `postgresql://postgres:[PASSWORD]@db.[REF].supabase.co:5432/postgres` |
+| `MAX_UPLOAD_SIZE_MB` | Maximum allowed audio upload size | `150` |
+| `SECRET_KEY` | Flask session secret key | `<generate-a-random-32-byte-hex>` |
+
+### Step 6: Deploy to Vercel
+Deploy your repository to Vercel:
+```bash
+npx vercel --prod
+```
+Or push your changes to GitHub to trigger an automatic Vercel build. The live site will connect to PostgreSQL and Supabase Storage with full persistent storage and support for 150 MB uploads.
 
 ---
 
@@ -113,21 +180,27 @@ Resonance-Music-Player/
 │   └── index.py               # Vercel serverless function entry point (WSGI)
 ├── vercel.json                # Vercel serverless rewrite & routing rules
 ├── .vercelignore              # Files excluded from Vercel deployment bundles
+├── .env.example               # Template for Supabase & Postgres credentials
 ├── app.py                     # Flask application factory, security headers, startup seeding
-├── config.py                  # Paths, upload limits, allowed audio extensions & MIME signatures
-├── requirements.txt           # Flask + mutagen
+├── config.py                  # Environment config, Supabase / Postgres / SQLite detection
+├── requirements.txt           # Flask, mutagen, psycopg2-binary, requests
 ├── database/
 │   ├── schema.sql             # SQLite schema (songs, playlists, favorites, history, settings)
-│   └── db.py                  # Connection helpers & atomic transactions
+│   ├── postgres_schema.sql    # Supabase PostgreSQL schema with indexes and cascade deletes
+│   └── db.py                  # Dual-engine connection pool (SQLite / PostgreSQL) & query adapter
 ├── routes/
-│   ├── pages.py               # Main SPA shell (/), /styleguide, /manifest.webmanifest, /sw.js
-│   ├── songs.py               # Upload, library CRUD, HTTP 206 Range streaming, cover art serving
+│   ├── pages.py               # Main SPA shell (/), /styleguide, /manifest.webmanifest, /sw.js, /api/health
+│   ├── auth.py                # User registration, login, logout, session verification (/api/auth/*)
+│   ├── songs.py               # Direct upload authorization, metadata indexing, signed streaming
 │   ├── playlists.py           # Playlist CRUD, custom cover upload, track ordering
 │   ├── favorites.py           # Favorites toggle & list API
 │   ├── history.py             # Recently played & play-count recording
 │   ├── settings.py            # Persistent user settings API
 │   └── palettes.py            # Built-in 6-palette metadata API (/api/palettes)
 ├── services/
+│   ├── auth.py                # Scrypt hashing, timed bearer tokens, request user authorization
+│   ├── supabase_storage.py    # Supabase Storage client (signed upload/playback URLs, byte streaming)
+│   ├── migrate_to_postgres.py # SQLite-to-PostgreSQL data & audio asset migration script
 │   ├── metadata.py            # Mutagen ID3/MP4/FLAC/Vorbis tag & embedded artwork extraction
 │   ├── covers.py              # Procedural SVG crystal cover generator & custom cover storage
 │   ├── validation.py          # Magic-byte header verification & safe UUID filenames
@@ -145,11 +218,11 @@ Resonance-Music-Player/
 │   │   └── mobile.css         # Mobile floating nav pill, mini-player, bottom sheets
 │   └── js/
 │       ├── main.js            # App bootstrap, theme/palette initialization, global bindings
-│       ├── core/              # store.js, api.js, router.js
-│       ├── player/            # audio-engine.js (Web Audio + Media Session), queue.js, sleep-timer.js
+│       ├── core/              # store.js, api.js (direct Supabase upload), router.js
+│       ├── player/            # audio-engine.js (Web Audio, auto-retry signed URLs), queue.js, sleep-timer.js
 │       ├── visualizer/        # visualizer.js (4-mode 60fps canvas renderer)
 │       ├── eq/                # equalizer.js (10-band BiquadFilter UI + SVG curve)
-│       ├── ui/                # views.js, player-ui.js, upload-ui.js, sheets.js, shortcuts.js, toast.js
+│       ├── ui/                # views.js, player-ui.js, upload-ui.js (progress bar & cancel), sheets.js
 │       └── utils/             # palette.js (canvas artwork color extraction + WCAG clamp), format.js
 └── templates/
     ├── base.html              # Ambient stage, SVG icon sprite, noise filter, app shell

@@ -109,6 +109,24 @@
         <button type="button" class="btn-icon hide-mobile" data-action="go-settings" title="Appearance &amp; Settings" aria-label="Open Settings">
           <svg><use href="#i-palette"/></svg>
         </button>
+
+        <!-- User Account Pill / Auth Modal Trigger -->
+        <div class="user-account-wrapper" id="user-account-wrapper" style="position:relative;">
+          <button type="button" class="btn btn-glass btn-sm" id="btn-topbar-auth" data-action="toggle-auth-menu" aria-label="User Account" style="gap:6px; padding:6px 12px; border-radius:var(--radius-pill);">
+            <svg style="width:16px; height:16px;"><use href="#i-user"/></svg>
+            <span id="user-display-label">Sign In</span>
+          </button>
+          <!-- User Dropdown Popover (Hidden by default) -->
+          <div class="glass-g4 hairline-gradient-border" id="user-dropdown-popover" style="display:none; position:absolute; top:calc(100% + 8px); right:0; min-width:210px; padding:12px; border-radius:var(--radius-lg); z-index:var(--z-popover); box-shadow:var(--shadow-xl);">
+            <div id="user-dropdown-profile" style="padding-bottom:10px; border-bottom:1px solid var(--border-subtle); margin-bottom:8px;">
+              <div class="text-ui truncate" id="user-popover-name" style="font-weight:600;">Guest</div>
+              <div class="text-caption truncate" id="user-popover-email" style="font-size:11px;">Not signed in</div>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-user-signout" data-action="auth-logout" style="width:100%; justify-content:flex-start; color:var(--danger, #ff4d6d); gap:8px;">
+              <svg style="width:15px; height:15px;"><use href="#i-log-out"/></svg><span>Sign Out</span>
+            </button>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -457,6 +475,66 @@
       <div class="glass-g1" style="padding:10px 14px; display:flex; justify-content:space-between;"><span>Toggle Queue</span><kbd class="badge">Q</kbd></div>
       <div class="glass-g1" style="padding:10px 14px; display:flex; justify-content:space-between;"><span>Close Overlay</span><kbd class="badge">Esc</kbd></div>
     </div>
+  </div>
+</div>
+
+<!-- Multi-User Auth Modal (Sign In / Register) -->
+<div class="glass-g0 modal-backdrop" id="modal-auth" role="dialog" aria-modal="true" aria-labelledby="modal-auth-title">
+  <div class="glass-g4 hairline-gradient-border modal-dialog" style="max-width:440px;">
+    <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:16px;">
+      <div style="display:flex; align-items:center; gap:10px;">
+        <div style="width:36px; height:36px; border-radius:50%; background:var(--grad-primary); display:flex; align-items:center; justify-content:center; color:#fff;">
+          <svg style="width:20px; height:20px;"><use href="#i-brand-logo"/></svg>
+        </div>
+        <div>
+          <h2 class="text-title-md" id="modal-auth-title" style="margin:0;">Your Private Library</h2>
+          <p class="text-caption" style="margin:0;">Sign in to sync your music &amp; playlists</p>
+        </div>
+      </div>
+      <button type="button" class="btn-icon" data-action="close-modals" aria-label="Close">
+        <svg><use href="#i-x"/></svg>
+      </button>
+    </div>
+
+    <!-- Auth Tabs -->
+    <div style="display:flex; gap:6px; background:var(--bg-glass-subtle); padding:4px; border-radius:var(--radius-pill); margin-bottom:16px;">
+      <button type="button" class="btn btn-sm is-active" id="tab-auth-login" data-auth-tab="login" style="flex:1;">Sign In</button>
+      <button type="button" class="btn btn-sm" id="tab-auth-register" data-auth-tab="register" style="flex:1;">Create Account</button>
+    </div>
+
+    <!-- Error/Notice Banner -->
+    <div id="auth-alert-box" style="display:none; padding:10px 14px; border-radius:var(--radius-md); font-size:13px; margin-bottom:14px; background:rgba(255, 77, 109, 0.12); border:1px solid rgba(255, 77, 109, 0.3); color:var(--txt);"></div>
+
+    <!-- Sign In Form -->
+    <form id="form-auth-login" style="display:flex; flex-direction:column; gap:12px;">
+      <div>
+        <label class="text-caption" for="login-email-input">Email Address</label>
+        <input type="email" id="login-email-input" class="input-glass" placeholder="you@example.com" required style="margin-top:6px; width:100%;">
+      </div>
+      <div>
+        <label class="text-caption" for="login-password-input">Password</label>
+        <input type="password" id="login-password-input" class="input-glass" placeholder="••••••••" required style="margin-top:6px; width:100%;">
+      </div>
+      <button type="submit" class="btn btn-primary" id="btn-submit-login" style="margin-top:6px; width:100%;">Sign In</button>
+      <button type="button" class="btn btn-glass btn-sm" id="btn-auth-quick-demo" style="margin-top:4px; width:100%;">Try Demo Mode (Instant Access)</button>
+    </form>
+
+    <!-- Register Form -->
+    <form id="form-auth-register" style="display:none; flex-direction:column; gap:12px;">
+      <div>
+        <label class="text-caption" for="reg-name-input">Display Name</label>
+        <input type="text" id="reg-name-input" class="input-glass" placeholder="e.g., Alexandra" required style="margin-top:6px; width:100%;">
+      </div>
+      <div>
+        <label class="text-caption" for="reg-email-input">Email Address</label>
+        <input type="email" id="reg-email-input" class="input-glass" placeholder="you@example.com" required style="margin-top:6px; width:100%;">
+      </div>
+      <div>
+        <label class="text-caption" for="reg-password-input">Password (minimum 8 characters)</label>
+        <input type="password" id="reg-password-input" class="input-glass" placeholder="••••••••" required minlength="8" style="margin-top:6px; width:100%;">
+      </div>
+      <button type="submit" class="btn btn-primary" id="btn-submit-register" style="margin-top:6px; width:100%;">Create Private Library</button>
+    </form>
   </div>
 </div>
 
