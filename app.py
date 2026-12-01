@@ -1,4 +1,5 @@
 """Resonance — Feel Every Frequency (Liquid Crystal Edition) Flask Application Factory."""
+import logging
 import socket
 from flask import Flask, jsonify
 from werkzeug.exceptions import HTTPException
@@ -31,7 +32,7 @@ def create_app() -> Flask:
             from services.seed_demo import ensure_demo_tracks
             ensure_demo_tracks()
         except Exception as e:
-            app.logger.warning("Demo tracks seeding skipped: %s", e)
+            logging.getLogger(__name__).warning("Demo tracks seeding skipped: %s", e)
 
     app = Flask(
         __name__,
