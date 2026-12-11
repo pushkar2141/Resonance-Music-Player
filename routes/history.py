@@ -18,16 +18,19 @@ def get_history():
         """
         SELECT
           s.*,
-          MAX(h.played_at) AS played_at,
+          lh.played_at,
           CASE WHEN f.song_id IS NOT NULL THEN 1 ELSE 0 END AS is_favorite,
           p.art_1, p.art_2, p.art_3, p.is_procedural
-        FROM history h
-        JOIN songs s ON s.id = h.song_id AND s.user_id = ?
+        FROM (
+          SELECT song_id, MAX(played_at) AS played_at
+          FROM history
+          WHERE user_id = ?
+          GROUP BY song_id
+        ) lh
+        JOIN songs s ON s.id = lh.song_id AND s.user_id = ?
         LEFT JOIN favorites f ON f.song_id = s.id AND f.user_id = ?
         LEFT JOIN palettes p ON p.song_id = s.id
-        WHERE h.user_id = ?
-        GROUP BY s.id
-        ORDER BY played_at DESC
+        ORDER BY lh.played_at DESC
         LIMIT 50
         """,
         (user["id"], user["id"], user["id"]),
@@ -111,7 +114,7 @@ def get_discover_data():
         LEFT JOIN favorites f ON f.song_id = s.id AND f.user_id = s.user_id
         LEFT JOIN palettes p ON p.song_id = s.id
         WHERE s.user_id = ?
-        ORDER BY s.play_count ASC, COALESCE(s.last_played_at, '') ASC, s.created_at ASC
+        ORDER BY s.play_count ASC, CASE WHEN s.last_played_at IS NULL THEN 0 ELSE 1 END ASC, s.last_played_at ASC, s.created_at ASC
         LIMIT 8
         """,
         (user["id"],),
@@ -126,11 +129,11 @@ def get_discover_data():
         FROM songs s
         LEFT JOIN favorites f ON f.song_id = s.id AND f.user_id = s.user_id
         LEFT JOIN palettes p ON p.song_id = s.id
-        WHERE s.user_id = ? AND (s.mood LIKE '%Atmospheric%' OR s.mood LIKE '%Chill%' OR s.mood LIKE '%Ambient%')
+        WHERE s.user_id = ? AND (s.mood LIKE ? OR s.mood LIKE ? OR s.mood LIKE ?)
         ORDER BY s.created_at DESC
         LIMIT 8
         """,
-        (user["id"],),
+        (user["id"], "%Atmospheric%", "%Chill%", "%Ambient%"),
     )
 
     recent_rows = query_all(

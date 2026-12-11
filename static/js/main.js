@@ -80,24 +80,44 @@ async function refreshLibraryData() {
     PlayerStore.setDiscover(null);
     return;
   }
-  try {
-    const [songsRes, plRes, histRes, discRes] = await Promise.all([
-      apiRequest('/api/songs'),
-      apiRequest('/api/playlists'),
-      apiRequest('/api/history'),
-      apiRequest('/api/discover'),
-    ]);
-    PlayerStore.setSongs(songsRes.songs || []);
-    PlayerStore.setPlaylists(plRes.playlists || []);
-    PlayerStore.setHistory(histRes.history || []);
-    PlayerStore.setDiscover(discRes || null);
-  } catch (err) {
-    if (err.status === 401) {
-      PlayerStore.clearUser();
-      updateAuthUI(null);
-    } else {
-      console.error('Failed to load library data:', err);
-    }
+  const [songsRes, plRes, histRes, discRes] = await Promise.allSettled([
+    apiRequest('/api/songs'),
+    apiRequest('/api/playlists'),
+    apiRequest('/api/history'),
+    apiRequest('/api/discover'),
+  ]);
+
+  const any401 = [songsRes, plRes, histRes, discRes].some(
+    (r) => r.status === 'rejected' && r.reason?.status === 401
+  );
+  if (any401) {
+    PlayerStore.clearUser();
+    updateAuthUI(null);
+    return;
+  }
+
+  if (songsRes.status === 'fulfilled') {
+    PlayerStore.setSongs(songsRes.value.songs || []);
+  } else {
+    console.error('Failed to load songs:', songsRes.reason);
+  }
+
+  if (plRes.status === 'fulfilled') {
+    PlayerStore.setPlaylists(plRes.value.playlists || []);
+  } else {
+    console.error('Failed to load playlists:', plRes.reason);
+  }
+
+  if (histRes.status === 'fulfilled') {
+    PlayerStore.setHistory(histRes.value.history || []);
+  } else {
+    console.error('Failed to load history:', histRes.reason);
+  }
+
+  if (discRes.status === 'fulfilled') {
+    PlayerStore.setDiscover(discRes.value || null);
+  } else {
+    console.error('Failed to load discover:', discRes.reason);
   }
 }
 

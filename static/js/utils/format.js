@@ -40,8 +40,15 @@ export function getTimeGreeting() {
   return 'Good Evening';
 }
 
+export function withAuthToken(url) {
+  if (!url || !url.startsWith('/api/')) return url;
+  const token = localStorage.getItem('resonance_token');
+  if (!token || url.includes('token=')) return url;
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}token=${encodeURIComponent(token)}`;
+}
+
 export function getCoverUrl(song) {
   if (!song) return '/static/images/logo.svg';
-  if (song.cover_url) return song.cover_url;
-  return `/api/songs/${song.id}/cover`;
+  return withAuthToken(song.cover_url || `/api/songs/${song.id}/cover`);
 }

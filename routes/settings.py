@@ -44,15 +44,29 @@ def get_settings():
 
 @settings_bp.route("/api/settings", methods=["PUT", "POST", "PATCH"])
 def update_settings():
-    """Update settings for the authenticated user (or default demo user)."""
+    """Update settings for the authenticated user (or local SQLite demo user)."""
     user = get_current_user()
-    user_id = user["id"] if user else DEFAULT_DEMO_USER_ID
-
     data = request.get_json(silent=True) or {}
     if "settings" in data and isinstance(data["settings"], dict):
         payload = data["settings"]
     else:
         payload = data
+
+    if not user:
+        # Guest preferences are persisted client-side in localStorage;
+        # only write to DB if the fallback demo user exists in users.
+        from database.db import query_one
+        demo_exists = query_one("SELECT id FROM users WHERE id = ?", (DEFAULT_DEMO_USER_ID,))
+        if not demo_exists:
+            clean_payload = {
+                k: (v if isinstance(v, str) else str(v))
+                for k, v in payload.items()
+                if isinstance(k, str)
+            }
+            return jsonify({"settings": clean_payload})
+        user_id = DEFAULT_DEMO_USER_ID
+    else:
+        user_id = user["id"]
 
     for k, v in payload.items():
         if not isinstance(k, str):

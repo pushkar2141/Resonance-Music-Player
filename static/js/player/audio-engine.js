@@ -4,6 +4,7 @@
  * Graph: <audio> -> Preamp GainNode -> 10 BiquadFilterNode bands -> AnalyserNode -> Master GainNode -> destination
  */
 import { PlayerStore } from '../core/store.js';
+import { withAuthToken } from '../utils/format.js';
 
 export const EQ_FREQUENCIES = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 
@@ -69,7 +70,7 @@ class AudioEngineController {
       const retryCount = parseInt(this.audio.getAttribute('data-retry-count') || '0', 10);
       if (currentId && retryCount < 2) {
         this.audio.setAttribute('data-retry-count', String(retryCount + 1));
-        const refreshUrl = `/api/songs/${currentId}/stream?t=${Date.now()}`;
+        const refreshUrl = withAuthToken(`/api/songs/${currentId}/stream?t=${Date.now()}`);
         this.audio.src = refreshUrl;
         try {
           await this.audio.play();
@@ -158,7 +159,7 @@ class AudioEngineController {
 
   async loadAndPlay(song, autoPlay = true) {
     if (!this.audio || !song) return;
-    const streamUrl = song.stream_url || `/api/songs/${song.id}/stream`;
+    const streamUrl = withAuthToken(song.stream_url || `/api/songs/${song.id}/stream`);
 
     if (this.audio.getAttribute('data-loaded-id') !== String(song.id)) {
       this.audio.src = streamUrl;
