@@ -40,8 +40,260 @@
   }
 
   .ep-body {
-    grid-template-columns: 1fr;
+    gap: var(--sp-20, 20px);
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    padding-bottom: var(--sp-16);
+    overflow-x: hidden;
     overflow-y: auto;
+  }
+
+  .ep-stage-col {
+    width: 100%;
+    min-width: 0;
+    margin-top: 0;
+  }
+
+  .ep-side-col {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    margin-bottom: 0;
+    padding-bottom: var(--sp-8);
+    overflow: visible;
+  }
+
+  .ep-tab-panel {
+    max-height: 260px;
+  }
+}
+
+@media (max-width: 900px) {
+  .app-topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    height: auto;
+    min-height: var(--topbar-h);
+    padding: 10px var(--sp-16);
+    gap: 10px;
+  }
+
+  .topbar-left {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .topbar-center {
+    order: 3;
+    flex: 1 0 100%;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .topbar-center .search-box {
+    max-width: 460px;
+    width: 100%;
+    margin: 0 auto;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   1.5. Mobile & Small Tablet Responsiveness + Touch Perf (max-width: 768px)
+   -------------------------------------------------------------------------- */
+@media (max-width: 768px) {
+  :root {
+    --g0-blur: 6px;
+    --g1-blur: 10px;
+    --g2-blur: 14px;
+    --g3-blur: 16px;
+    --g4-blur: 18px;
+    --g1-sat: 145%;
+    --g2-sat: 155%;
+    --g3-sat: 165%;
+    --g4-sat: 170%;
+  }
+
+  body {
+    min-height: 100dvh;
+    height: 100dvh;
+  }
+
+  .app-layout {
+    min-height: 100dvh;
+    height: 100dvh;
+  }
+
+  .app-viewport {
+    padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Fast compositor-only transitions on mobile (avoid animating box-shadow/filter/size) */
+  .glass-g0,
+  .glass-g1,
+  .glass-g2,
+  .glass-g3,
+  .glass-g4,
+  .btn,
+  .btn-icon,
+  .btn-icon-primary,
+  .chip,
+  .nav-item,
+  .mobile-tab-btn,
+  .palette-card,
+  .media-card-art-wrap img {
+    transition: transform 0.1s ease, opacity 0.18s ease !important;
+  }
+
+  /* Tactile active press & zero tap delay */
+  button,
+  a,
+  [role="button"],
+  [data-action],
+  .btn,
+  .btn-icon,
+  .btn-icon-primary,
+  .chip,
+  .nav-item,
+  .mobile-tab-btn,
+  .media-card,
+  .song-row,
+  .palette-card,
+  .progress-thumb {
+    touch-action: manipulation;
+  }
+
+  .btn:active,
+  .btn-icon:active,
+  .btn-icon-primary:active,
+  .chip:active,
+  .nav-item:active,
+  .mobile-tab-btn:active,
+  .media-card:active,
+  .song-row:active,
+  .palette-card:active {
+    transform: scale(0.96);
+    transition: transform 0.1s ease;
+  }
+
+  /* Comfortable touch targets (>= 40px) */
+  .btn,
+  .chip {
+    min-height: 40px;
+  }
+
+  .btn-icon {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  /* Compact bottom player for 640px-768px portrait tablets */
+  .bottom-player {
+    grid-template-columns: minmax(140px, 1fr) minmax(220px, 1.4fr) auto;
+    gap: var(--sp-12);
+    padding: 0 var(--sp-16);
+  }
+
+  .bp-volume-wrap {
+    display: none;
+  }
+
+  /* Dynamic viewport & safe-area scrolling for Expanded Player */
+  .expanded-player {
+    inset: 0;
+    min-height: 100dvh;
+    height: 100dvh;
+    border-radius: 0;
+    justify-content: flex-start;
+    padding: calc(14px + env(safe-area-inset-top, 0px)) var(--sp-16) calc(24px + env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .ep-header {
+    gap: var(--sp-8);
+    flex-wrap: wrap;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .ep-header > div:first-child {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .ep-header > div:first-child > div {
+    min-width: 0;
+  }
+
+  .ep-header > div:last-child {
+    flex-wrap: wrap !important;
+    gap: 6px !important;
+  }
+
+  .ep-header #ep-album-label {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .ep-header .chip {
+    min-height: 40px;
+    padding: 0 12px;
+    font-size: 12px;
+  }
+
+  .ep-header .btn-icon {
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+  }
+
+  .ep-body {
+    flex: 1 0 auto;
+    gap: var(--sp-20, 20px);
+    padding: var(--sp-12) 0 calc(24px + env(safe-area-inset-bottom, 0px));
+    overflow: visible;
+  }
+
+  .ep-side-col {
+    padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+    overflow: visible;
+  }
+
+  .ep-side-col > div {
+    flex-wrap: wrap;
+  }
+
+  .ep-tab-panel {
+    max-height: none;
+    overflow-y: visible;
+    padding-right: 0;
+  }
+
+  .visualizer-box {
+    max-width: 100%;
+    height: 112px;
+  }
+
+  .visualizer-box .chip {
+    height: auto !important;
+    min-height: 36px;
+    padding: 0 10px !important;
+  }
+
+  .modal-backdrop {
+    padding: var(--sp-16);
+    overflow-y: auto;
+  }
+
+  .modal-dialog {
+    max-height: calc(100dvh - 32px);
+    padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
   }
 }
 
@@ -74,8 +326,13 @@
 
   /* Sticky Compact Mobile Top Bar (Zero overflow down to 320px) */
   .app-topbar {
-    height: 56px;
-    padding: 0 var(--sp-12);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    height: auto;
+    min-height: 56px;
+    padding: 8px var(--sp-12);
     border-radius: var(--r-card);
     gap: 8px;
   }
@@ -88,19 +345,28 @@
   .topbar-left {
     gap: 8px;
     min-width: 0;
+    flex: 1 1 auto;
   }
 
   .topbar-title-badge {
-    font-size: var(--fs-14);
-    max-width: 82px;
+    font-size: var(--fs-16);
+    max-width: none;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  .topbar-left .search-box {
+  .topbar-center {
+    order: 3;
+    flex: 1 0 100%;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .topbar-center .search-box {
     max-width: none;
     min-width: 0;
-    flex: 1;
+    width: 100%;
+    margin: 0 auto;
   }
 
   .search-box .input-glass {
@@ -123,13 +389,17 @@
   }
 
   .topbar-right {
-    gap: 2px;
+    gap: 4px;
   }
 
   #btn-topbar-upload {
-    min-height: 40px;
-    width: 40px;
+    min-height: 42px;
+    width: 42px;
     padding: 0;
+  }
+
+  #btn-topbar-auth {
+    min-height: 42px;
   }
 
   /* Prevent iOS zoom on focus: all inputs >= 16px */
@@ -148,8 +418,30 @@
   }
 
   .topbar-right .btn-icon {
-    width: 40px;
-    height: 44px;
+    width: 42px;
+    height: 42px;
+  }
+
+  .home-player-card {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    text-align: center;
+    padding: var(--sp-24) var(--sp-16);
+    gap: var(--sp-24);
+  }
+
+  .home-vinyl-stage {
+    width: clamp(148px, 22dvh, 184px);
+    height: clamp(148px, 22dvh, 184px);
+  }
+
+  .home-meta-badges,
+  .home-controls-row {
+    justify-content: center;
+  }
+
+  .home-title-row {
+    justify-content: center;
   }
 
   .hero-banner {
@@ -279,13 +571,34 @@
   /* Full-Screen Mobile Expanded Player Sheet */
   .expanded-player {
     inset: 0;
+    min-height: 100dvh;
+    height: 100dvh;
     border-radius: 0;
-    padding: calc(env(safe-area-inset-top, 0px) + 14px) var(--sp-16) calc(env(safe-area-inset-bottom, 0px) + 16px);
+    padding: calc(env(safe-area-inset-top, 0px) + 14px) var(--sp-16) calc(env(safe-area-inset-bottom, 0px) + 24px);
     transform: translateY(100%);
+    overflow-y: auto;
+    overflow-x: hidden;
   }
 
   .expanded-player.is-open {
     transform: translateY(0);
+  }
+
+  .expanded-player .text-title-lg {
+    font-size: clamp(1.25rem, 5.2vw, 1.5rem);
+  }
+
+  .expanded-player .vinyl-stage {
+    width: clamp(168px, 24dvh, 224px);
+    height: clamp(168px, 24dvh, 224px);
+  }
+
+  .expanded-player .visualizer-box {
+    height: 104px;
+  }
+
+  .home-player-card .text-display-lg {
+    font-size: clamp(1.4rem, 6vw, 1.85rem);
   }
 
   .toast-stack {
@@ -306,8 +619,34 @@
   }
 
   .ep-body {
+    display: grid !important;
     grid-template-columns: 250px 1fr !important;
+    align-items: stretch;
+    max-width: none;
     gap: 16px;
+    padding: 8px 0 0;
+    overflow: hidden;
+  }
+
+  .ep-stage-col {
+    height: 100%;
+    margin-top: 0;
+    justify-content: center;
+    gap: 10px;
+    padding-bottom: 8px;
+  }
+
+  .ep-side-col {
+    height: 100%;
+    margin-bottom: 0;
+    justify-content: flex-end;
+    gap: 8px;
+    padding-bottom: 8px;
+    overflow: hidden;
+  }
+
+  .ep-tab-panel {
+    max-height: 100px;
   }
 
   .vinyl-stage {

@@ -8,7 +8,7 @@ import {
   formatBytes,
   formatDuration,
   getCoverUrl,
-  getTimeGreeting,
+  withAuthToken,
 } from '../utils/format.js';
 import { PALETTE_REGISTRY, resolveEffectiveMode } from '../utils/palette.js';
 
@@ -173,255 +173,182 @@ export function renderSongRow(song, idx = 0, contextIds = null, extraRightHtml =
 
 export function renderPlaylistCoverHtml(playlist) {
   const covers = playlist.mosaic_covers || [];
+  const fallback = '/static/images/logo.svg';
+  const fallbackAttr = `onerror="this.onerror=null;this.src='${fallback}';"`;
+
   if (covers.length >= 4) {
     return `
       <div class="playlist-mosaic">
         ${covers
           .slice(0, 4)
-          .map((u) => `<img src="${escapeHtml(u)}" alt="" loading="lazy">`)
+          .map((u) => `<img src="${escapeHtml(withAuthToken(u))}" alt="" loading="lazy" ${fallbackAttr}>`)
           .join('')}
       </div>
     `;
   }
-  const single = covers[0] || '/static/images/logo.svg';
-  return `<img src="${escapeHtml(single)}" alt="${escapeHtml(playlist.name)}" loading="lazy">`;
+  const single = covers[0] ? withAuthToken(covers[0]) : fallback;
+  return `<img src="${escapeHtml(single)}" alt="${escapeHtml(playlist.name)}" loading="lazy" ${fallbackAttr}>`;
 }
 
 /* ==========================================================================
-   1. HOME VIEW
+   1. HOME VIEW (Minimal Now Playing Vinyl Card)
    ========================================================================== */
 export function renderHomeView() {
   const state = PlayerStore.state;
   const songs = state.songs;
-  if (!songs.length) {
-    return renderEmptyLibraryState();
-  }
+  const song = state.currentSong;
 
-  const featured = state.currentSong || songs[0];
-  const moods = parseMoods(featured.mood);
-  const favSongs = songs.filter((s) => PlayerStore.isFavorite(s.id)).slice(0, 6);
-  const recentItems = (state.history || []).slice(0, 6);
-  const newAdditions = songs.slice(0, 8);
-  const allIds = songs.map((s) => s.id);
+  if (!song) {
+    let subtitle = 'Pick a track from My Library or All Songs to start listening.';
+    let actionsHtml = `
+      <a href="#/library" class="btn btn-primary">
+        <svg><use href="#i-library"/></svg>
+        <span>My Library</span>
+      </a>
+      <a href="#/songs" class="btn btn-glass">
+        <svg><use href="#i-music"/></svg>
+        <span>All Songs</span>
+      </a>
+    `;
 
-  return `
-    <!-- Personalized Hero Track Banner -->
-    <section class="glass-g2 hairline-gradient-border hero-banner">
-      <div class="hero-art-wrap">
-        <img src="${escapeHtml(getCoverUrl(featured))}" alt="${escapeHtml(featured.title)}">
-      </div>
-      <div style="display:flex; flex-direction:column; gap:10px; min-width:0;">
-        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-          <span class="badge">${escapeHtml(getTimeGreeting())}</span>
-          ${moods.map((m) => `<span class="badge" style="opacity:0.85;">${escapeHtml(m)}</span>`).join('')}
-        </div>
-        <h2 class="text-display-lg truncate">${escapeHtml(featured.title)}</h2>
-        <p class="text-title-md text-secondary truncate">${escapeHtml(featured.artist)} · ${escapeHtml(featured.album)}</p>
-        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-top:6px;">
-          <button
-            type="button"
-            class="btn btn-primary btn-lg"
-            data-action="play-song"
-            data-song-id="${featured.id}"
-            data-context-ids="${allIds.join(',')}"
-          >
-            <svg><use href="${state.currentSong && state.currentSong.id === featured.id && state.isPlaying ? '#i-pause' : '#i-play'}"/></svg>
-            <span>${state.currentSong && state.currentSong.id === featured.id && state.isPlaying ? 'Pause Track' : 'Listen Now'}</span>
-          </button>
-          <button type="button" class="btn btn-glass" data-action="shuffle-all">
-            <svg><use href="#i-shuffle"/></svg>
-            <span>Shuffle Library</span>
-          </button>
-          <button type="button" class="btn btn-glass" data-action="go-settings">
-            <svg><use href="#i-palette"/></svg>
-            <span>Liquid Crystal Palettes</span>
-          </button>
-        </div>
-      </div>
-    </section>
-
-    <!-- New Additions -->
-    <section style="display:flex; flex-direction:column; gap:14px;">
-      <div style="display:flex; align-items:center; justify-content:space-between;">
-        <h3 class="text-title-md">New Additions</h3>
-        <a href="#/songs" class="btn btn-ghost btn-sm">See All (${songs.length})</a>
-      </div>
-      <div class="cards-grid">
-        ${newAdditions.map((s) => renderSongCard(s, allIds)).join('')}
-      </div>
-    </section>
-
-    <!-- Favorites Quick Section -->
-    ${
-      favSongs.length
-        ? `
-      <section style="display:flex; flex-direction:column; gap:14px;">
-        <div style="display:flex; align-items:center; justify-content:space-between;">
-          <h3 class="text-title-md">Loved Frequencies</h3>
-          <a href="#/favorites" class="btn btn-ghost btn-sm">View Favorites</a>
-        </div>
-        <div class="cards-grid">
-          ${favSongs.map((s) => renderSongCard(s, favSongs.map((f) => f.id))).join('')}
-        </div>
-      </section>
-    `
-        : ''
+    if (!state.user) {
+      subtitle = 'Sign in to access your private library and start listening.';
+      actionsHtml = `
+        <button type="button" class="btn btn-primary" data-action="open-auth-modal">
+          <svg><use href="#i-user"/></svg>
+          <span>Sign In / Create Account</span>
+        </button>
+      `;
+    } else if (!songs.length) {
+      subtitle = 'Your library is empty. Upload music or browse your library to get started.';
+      actionsHtml = `
+        <button type="button" class="btn btn-primary" data-action="open-upload">
+          <svg><use href="#i-upload"/></svg>
+          <span>Upload Audio Files</span>
+        </button>
+        <a href="#/library" class="btn btn-glass">
+          <svg><use href="#i-library"/></svg>
+          <span>My Library</span>
+        </a>
+      `;
     }
 
-    <!-- Playlists Quick Section -->
-    ${
-      state.playlists.length
-        ? `
-      <section style="display:flex; flex-direction:column; gap:14px;">
-        <div style="display:flex; align-items:center; justify-content:space-between;">
-          <h3 class="text-title-md">Your Playlists</h3>
-          <a href="#/playlists" class="btn btn-ghost btn-sm">All Playlists</a>
-        </div>
-        <div class="cards-grid">
-          ${state.playlists
-            .slice(0, 4)
-            .map(
-              (pl) => `
-            <article class="glass-g1 interactive media-card" data-action="open-playlist" data-playlist-id="${pl.id}">
-              <div class="media-card-art-wrap">${renderPlaylistCoverHtml(pl)}</div>
-              <div class="media-card-body">
-                <div class="media-card-title truncate">${escapeHtml(pl.name)}</div>
-                <div class="media-card-sub">${pl.song_count || 0} tracks</div>
-              </div>
-            </article>
-          `
-            )
-            .join('')}
-        </div>
-      </section>
-    `
-        : ''
-    }
-
-    <!-- Recently Played -->
-    ${
-      recentItems.length
-        ? `
-      <section style="display:flex; flex-direction:column; gap:14px;">
-        <div style="display:flex; align-items:center; justify-content:space-between;">
-          <h3 class="text-title-md">Recently Played</h3>
-          <a href="#/recent" class="btn btn-ghost btn-sm">Full History</a>
-        </div>
-        <div class="song-list">
-          ${recentItems.map((s, idx) => renderSongRow(s, idx, recentItems.map((r) => r.id))).join('')}
-        </div>
-      </section>
-    `
-        : ''
-    }
-  `;
-}
-
-/* ==========================================================================
-   2. DISCOVER VIEW (100% Built From User's Own Library)
-   ========================================================================== */
-export function renderDiscoverView() {
-  const state = PlayerStore.state;
-  const songs = state.songs;
-  if (!songs.length) {
-    return renderEmptyLibraryState(
-      'Discover Your Own Collection',
-      'Upload tracks to unlock smart sections: Most Played, Forgotten Gems, By Artist, Mood Filters, and instant Shuffle Mixes.'
-    );
-  }
-
-  const disc = state.discover || {};
-  const mostPlayed = disc.most_played || [...songs].sort((a, b) => (b.play_count || 0) - (a.play_count || 0)).slice(0, 6);
-  const forgottenGems = disc.forgotten_gems || [...songs].sort((a, b) => (a.play_count || 0) - (b.play_count || 0)).slice(0, 6);
-  const artists = disc.artists || [];
-  const activeMood = state.activeMoodFilter;
-  const moodFiltered = activeMood
-    ? songs.filter((s) => parseMoods(s.mood).includes(activeMood))
-    : songs;
-
-  return `
-    <section class="glass-g2 hairline-gradient-border" style="padding:24px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px;">
-      <div>
-        <span class="badge">Personal Sonic Discovery</span>
-        <h2 class="text-title-lg" style="margin-top:6px;">Rediscover Your Library</h2>
-        <p class="text-ui text-secondary">Curated strictly from your own uploaded tracks — zero external clutter.</p>
-      </div>
-      <button type="button" class="btn btn-primary btn-lg" data-action="generate-shuffle-mix">
-        <svg><use href="#i-sparkles"/></svg>
-        <span>Generate Shuffle Mix</span>
-      </button>
-    </section>
-
-    <!-- By Mood Tags -->
-    <section style="display:flex; flex-direction:column; gap:14px;">
-      <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
-        <h3 class="text-title-md">Explore by Mood</h3>
-        <div style="display:flex; flex-wrap:wrap; gap:8px;">
-          <button type="button" class="chip ${!activeMood ? 'is-active' : ''}" data-action="filter-mood" data-mood="">All Moods</button>
-          ${AVAILABLE_MOODS.map(
-            (m) => `
-            <button type="button" class="chip ${activeMood === m ? 'is-active' : ''}" data-action="filter-mood" data-mood="${escapeHtml(m)}">
-              ${escapeHtml(m)}
-            </button>
-          `
-          ).join('')}
-        </div>
-      </div>
-      <div class="cards-grid">
-        ${
-          moodFiltered.length
-            ? moodFiltered.slice(0, 6).map((s) => renderSongCard(s, moodFiltered.map((x) => x.id))).join('')
-            : `<div class="glass-g1" style="grid-column:1/-1; padding:24px; text-align:center;">No tracks tagged with "${escapeHtml(activeMood)}" yet.</div>`
-        }
-      </div>
-    </section>
-
-    <!-- Most Played -->
-    <section style="display:flex; flex-direction:column; gap:14px;">
-      <h3 class="text-title-md">Most Played</h3>
-      <div class="cards-grid">
-        ${mostPlayed.map((s) => renderSongCard(s, mostPlayed.map((x) => x.id))).join('')}
-      </div>
-    </section>
-
-    <!-- Forgotten Gems -->
-    <section style="display:flex; flex-direction:column; gap:14px;">
-      <h3 class="text-title-md">Forgotten Gems</h3>
-      <div class="song-list">
-        ${forgottenGems.map((s, idx) => renderSongRow(s, idx, forgottenGems.map((x) => x.id))).join('')}
-      </div>
-    </section>
-
-    <!-- By Artist -->
-    ${
-      artists.length
-        ? `
-      <section style="display:flex; flex-direction:column; gap:14px;">
-        <h3 class="text-title-md">By Artist</h3>
-        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:12px;">
-          ${artists
-            .map(
-              (a) => `
-            <div class="glass-g1 interactive" style="padding:14px 18px; display:flex; align-items:center; justify-content:space-between;" data-action="search-artist" data-artist="${escapeHtml(a.artist)}">
-              <div style="min-width:0;">
-                <div class="text-ui truncate" style="font-weight:600;">${escapeHtml(a.artist)}</div>
-                <div class="text-caption">${a.track_count} track${a.track_count === 1 ? '' : 's'}</div>
-              </div>
-              <svg style="width:18px; height:18px; color:var(--acc);"><use href="#i-play"/></svg>
+    return `
+      <div class="home-stage">
+        <section class="glass-g2 hairline-gradient-border home-player-card">
+          <div class="home-vinyl-stage">
+            <div class="vinyl-disc" id="home-vinyl-disc">
+              <img class="vinyl-label-art" src="/static/images/logo.svg" alt="Resonance">
+              <div class="vinyl-spindle"></div>
             </div>
-          `
-            )
-            .join('')}
+          </div>
+          <div class="home-player-meta">
+            <div class="home-meta-badges">
+              <span class="badge">Home</span>
+            </div>
+            <div>
+              <h2 class="text-display-lg">Nothing playing right now</h2>
+              <p class="text-body text-secondary" style="margin-top:6px;">${escapeHtml(subtitle)}</p>
+            </div>
+            <div class="home-controls-row">
+              ${actionsHtml}
+            </div>
+          </div>
+        </section>
+      </div>
+    `;
+  }
+
+  const artMode = state.settings.player_art_mode || 'vinyl';
+  const isCleanArt = artMode === 'clean';
+  const isFav = PlayerStore.isFavorite(song.id);
+  const curr = state.currentTime || 0;
+  const dur = state.duration || Number(song.duration) || 0;
+  const pct = dur > 0 ? Math.min(100, Math.max(0, (curr / dur) * 100)) : 0;
+
+  return `
+    <div class="home-stage">
+      <section class="glass-g2 hairline-gradient-border home-player-card">
+        <div
+          class="home-vinyl-stage"
+          data-action="toggle-expanded"
+          role="button"
+          tabindex="0"
+          title="Open Expanded Player"
+          aria-label="Open Expanded Player"
+        >
+          <div class="vinyl-disc ${isCleanArt ? 'is-clean-art' : ''} ${!isCleanArt && state.isPlaying ? 'is-spinning' : ''}" id="home-vinyl-disc">
+            <img id="home-cover-img" class="vinyl-label-art" src="${escapeHtml(getCoverUrl(song))}" alt="${escapeHtml(song.title)}">
+            <div class="vinyl-spindle"></div>
+          </div>
+        </div>
+
+        <div class="home-player-meta">
+          <div class="home-meta-badges">
+            <span class="badge">${state.isPlaying ? 'Now Playing' : 'Paused'}</span>
+            <span class="text-caption truncate">${escapeHtml(song.album || 'Single')}</span>
+          </div>
+
+          <div class="home-title-row">
+            <div style="min-width:0; flex:1;">
+              <h2 class="text-display-lg truncate" id="home-title">${escapeHtml(song.title)}</h2>
+              <p class="text-title-md text-secondary truncate" id="home-artist">${escapeHtml(song.artist || 'Unknown Artist')}</p>
+            </div>
+            <button
+              type="button"
+              class="btn-icon btn-like ${isFav ? 'is-liked' : ''}"
+              id="home-like-btn"
+              data-action="toggle-current-like"
+              aria-label="Favorite current track"
+            >
+              <svg><use href="${isFav ? '#i-heart-fill' : '#i-heart'}"/></svg>
+            </button>
+          </div>
+
+          <div class="bp-seek-row">
+            <span class="bp-time tabular-nums" id="home-current-time">${formatDuration(curr)}</span>
+            <div
+              class="progress-track"
+              id="home-seek-track"
+              role="slider"
+              aria-label="Home seek timeline"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow="${Math.round(pct)}"
+              tabindex="0"
+            >
+              <div class="progress-fill" id="home-seek-fill" style="width:${pct}%;">
+                <div class="progress-thumb"></div>
+              </div>
+            </div>
+            <span class="bp-time tabular-nums" id="home-duration" style="text-align:right;">${formatDuration(dur)}</span>
+          </div>
+
+          <div class="home-controls-row">
+            <button type="button" class="btn-icon ${state.shuffle ? 'is-active' : ''}" id="home-shuffle-btn" data-action="toggle-shuffle" title="Shuffle" aria-label="Toggle Shuffle">
+              <svg><use href="#i-shuffle"/></svg>
+            </button>
+            <button type="button" class="btn-icon" data-action="prev-track" title="Previous Track" aria-label="Previous Track">
+              <svg><use href="#i-skip-back"/></svg>
+            </button>
+            <button type="button" class="btn-icon-primary btn-icon-lg" id="home-play-btn" data-action="toggle-play" title="Play / Pause" aria-label="Play or Pause">
+              <svg id="home-play-icon"><use href="${state.isPlaying ? '#i-pause' : '#i-play'}"/></svg>
+            </button>
+            <button type="button" class="btn-icon" data-action="next-track" title="Next Track" aria-label="Next Track">
+              <svg><use href="#i-skip-forward"/></svg>
+            </button>
+            <button type="button" class="btn-icon ${state.repeat !== 'off' ? 'is-active' : ''}" id="home-repeat-btn" data-action="cycle-repeat" title="Repeat" aria-label="Cycle Repeat Mode">
+              <svg id="home-repeat-icon"><use href="${state.repeat === 'one' ? '#i-repeat-1' : '#i-repeat'}"/></svg>
+            </button>
+          </div>
         </div>
       </section>
-    `
-        : ''
-    }
+    </div>
   `;
 }
 
 /* ==========================================================================
-   3 & 4. MY LIBRARY / ALL SONGS COLLECTION VIEW
+   2 & 3. MY LIBRARY / ALL SONGS COLLECTION VIEW
    ========================================================================== */
 export function renderSongsCollectionView(isLibraryOverview = false) {
   const state = PlayerStore.state;

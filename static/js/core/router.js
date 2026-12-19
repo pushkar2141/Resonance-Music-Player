@@ -4,7 +4,6 @@
 
 const ROUTE_TITLES = {
   home: 'Home',
-  discover: 'Discover',
   library: 'My Library',
   songs: 'All Songs',
   favorites: 'Favorites',

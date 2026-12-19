@@ -8,7 +8,7 @@ import { renderEqualizerModal } from './eq/equalizer.js';
 import { AudioEngine } from './player/audio-engine.js';
 import { QueueController } from './player/queue.js';
 import { SleepTimer } from './player/sleep-timer.js';
-import { initPlayerUI, renderExpandedTabContent } from './ui/player-ui.js';
+import { bindHomeSeekBar, initPlayerUI, renderExpandedTabContent } from './ui/player-ui.js';
 import {
   closeAllModals,
   initOverlaysAndGestures,
@@ -20,7 +20,6 @@ import { showToast } from './ui/toast.js';
 import { initUploadUI } from './ui/upload-ui.js';
 import {
   AVAILABLE_MOODS,
-  renderDiscoverView,
   renderEmptyLibraryState,
   renderFavoritesView,
   renderHomeView,
@@ -77,17 +76,15 @@ async function refreshLibraryData() {
     PlayerStore.setSongs([]);
     PlayerStore.setPlaylists([]);
     PlayerStore.setHistory([]);
-    PlayerStore.setDiscover(null);
     return;
   }
-  const [songsRes, plRes, histRes, discRes] = await Promise.allSettled([
+  const [songsRes, plRes, histRes] = await Promise.allSettled([
     apiRequest('/api/songs'),
     apiRequest('/api/playlists'),
     apiRequest('/api/history'),
-    apiRequest('/api/discover'),
   ]);
 
-  const any401 = [songsRes, plRes, histRes, discRes].some(
+  const any401 = [songsRes, plRes, histRes].some(
     (r) => r.status === 'rejected' && r.reason?.status === 401
   );
   if (any401) {
@@ -113,12 +110,6 @@ async function refreshLibraryData() {
   } else {
     console.error('Failed to load history:', histRes.reason);
   }
-
-  if (discRes.status === 'fulfilled') {
-    PlayerStore.setDiscover(discRes.value || null);
-  } else {
-    console.error('Failed to load discover:', discRes.reason);
-  }
 }
 
 async function renderCurrentRoute() {
@@ -130,8 +121,7 @@ async function renderCurrentRoute() {
 
   if (route === 'home') {
     mount.innerHTML = renderHomeView();
-  } else if (route === 'discover') {
-    mount.innerHTML = renderDiscoverView();
+    bindHomeSeekBar();
   } else if (route === 'library') {
     mount.innerHTML = renderSongsCollectionView(true);
   } else if (route === 'songs') {
@@ -487,33 +477,60 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // 5. Playlist Create / Edit Form
   const plForm = document.getElementById('form-playlist');
-  if (plForm) {
+  if (plForm && !plForm.dataset.bound) {
+    plForm.dataset.bound = '1';
     plForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (plForm.dataset.submitting === '1') return;
+
       const editId = document.getElementById('playlist-edit-id').value;
       const name = document.getElementById('playlist-name-input').value.trim();
       const description = document.getElementById('playlist-desc-input').value.trim();
       if (!name) return;
 
+      const submitBtn = document.getElementById('btn-submit-playlist') || plForm.querySelector('button[type="submit"]');
+      const originalLabel = submitBtn ? submitBtn.textContent : 'Save Playlist';
+      plForm.dataset.submitting = '1';
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = editId ? 'Saving...' : 'Creating...';
+      }
+
       try {
         if (editId) {
-          await apiRequest(`/api/playlists/${editId}`, {
+          const res = await apiRequest(`/api/playlists/${editId}`, {
             method: 'PATCH',
             body: JSON.stringify({ name, description }),
           });
+          if (res && res.playlist) {
+            const next = (PlayerStore.state.playlists || []).map((p) =>
+              p.id === res.playlist.id ? res.playlist : p
+            );
+            PlayerStore.setPlaylists(next);
+          }
           showToast(`Renamed playlist to "${name}"`, 'success');
         } else {
-          await apiRequest('/api/playlists', {
+          const res = await apiRequest('/api/playlists', {
             method: 'POST',
             body: JSON.stringify({ name, description }),
           });
+          if (res && res.playlist) {
+            const existing = PlayerStore.state.playlists || [];
+            const next = [res.playlist, ...existing.filter((p) => p.id !== res.playlist.id)];
+            PlayerStore.setPlaylists(next);
+          }
           showToast(`Created playlist "${name}"`, 'success');
         }
         closeAllModals();
-        await refreshLibraryData();
         renderCurrentRoute();
       } catch (err) {
         showToast(err.message || 'Could not save playlist', 'error');
+      } finally {
+        delete plForm.dataset.submitting;
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = originalLabel;
+        }
       }
     });
   }
@@ -1008,9 +1025,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       case 'delete-playlist': {
-        const pid = actionEl.getAttribute('data-playlist-id');
+        const pid = Number(actionEl.getAttribute('data-playlist-id'));
         await apiRequest(`/api/playlists/${pid}`, { method: 'DELETE' });
-        await refreshLibraryData();
+        PlayerStore.setPlaylists((PlayerStore.state.playlists || []).filter((p) => p.id !== pid));
         router.navigate('playlists');
         showToast('Playlist deleted', 'info');
         break;
@@ -1037,7 +1054,8 @@ document.addEventListener('DOMContentLoaded', async () => {
           method: 'POST',
           body: JSON.stringify({ song_id: Number(sid) }),
         });
-        await refreshLibraryData();
+        const plRes = await apiRequest('/api/playlists');
+        PlayerStore.setPlaylists(plRes.playlists || []);
         closeAllModals();
         showToast('Added track to playlist', 'success');
         break;
@@ -1047,7 +1065,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         const pid = actionEl.getAttribute('data-playlist-id');
         const sid = actionEl.getAttribute('data-song-id');
         await apiRequest(`/api/playlists/${pid}/tracks/${sid}`, { method: 'DELETE' });
-        await refreshLibraryData();
+        const plRes = await apiRequest('/api/playlists');
+        PlayerStore.setPlaylists(plRes.playlists || []);
         renderCurrentRoute();
         showToast('Removed track from playlist', 'info');
         break;

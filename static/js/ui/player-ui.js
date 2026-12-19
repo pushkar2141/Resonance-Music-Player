@@ -32,6 +32,13 @@ export function initPlayerUI() {
   syncTimeBars();
 }
 
+export function bindHomeSeekBar() {
+  const el = document.getElementById('home-seek-track');
+  if (!el || el.dataset.bound === '1') return;
+  el.dataset.bound = '1';
+  bindProgressBarDrag('home-seek-track', (frac) => AudioEngine.seekToFraction(frac));
+}
+
 function bindProgressBarDrag(trackId, onChangeFraction) {
   const el = document.getElementById(trackId);
   if (!el) return;
@@ -88,6 +95,15 @@ function syncTimeBars() {
   if (epCurr) epCurr.textContent = formatDuration(curr);
   if (epDur) epDur.textContent = formatDuration(dur);
   if (epFill) epFill.style.width = `${pct}%`;
+
+  const homeCurr = document.getElementById('home-current-time');
+  const homeDur = document.getElementById('home-duration');
+  const homeFill = document.getElementById('home-seek-fill');
+  const homeTrack = document.getElementById('home-seek-track');
+  if (homeCurr) homeCurr.textContent = formatDuration(curr);
+  if (homeDur) homeDur.textContent = formatDuration(dur);
+  if (homeFill) homeFill.style.width = `${pct}%`;
+  if (homeTrack) homeTrack.setAttribute('aria-valuenow', String(Math.round(pct)));
 }
 
 function syncVolumeBar() {
@@ -112,20 +128,20 @@ export function syncPlayerChrome() {
   const artist = song ? song.artist : 'Select or upload a track';
   const isFav = song ? PlayerStore.isFavorite(song.id) : false;
 
-  // Artwork & Metadata across Bottom, Mini, and Expanded Players
-  ['bp-cover-img', 'mp-cover-img', 'ep-cover-img'].forEach((id) => {
+  // Artwork & Metadata across Bottom, Mini, Expanded, and Home Players
+  ['bp-cover-img', 'mp-cover-img', 'ep-cover-img', 'home-cover-img'].forEach((id) => {
     const img = document.getElementById(id);
     if (img && img.getAttribute('src') !== coverUrl) {
       img.setAttribute('src', coverUrl);
     }
   });
 
-  ['bp-title', 'mp-title', 'ep-title'].forEach((id) => {
+  ['bp-title', 'mp-title', 'ep-title', 'home-title'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.textContent = title;
   });
 
-  ['bp-artist', 'mp-artist', 'ep-artist'].forEach((id) => {
+  ['bp-artist', 'mp-artist', 'ep-artist', 'home-artist'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.textContent = artist;
   });
@@ -135,13 +151,13 @@ export function syncPlayerChrome() {
 
   // Play / Pause icons
   const playHref = state.isPlaying ? '#i-pause' : '#i-play';
-  ['bp-play-icon', 'mp-play-icon', 'ep-play-icon'].forEach((id) => {
+  ['bp-play-icon', 'mp-play-icon', 'ep-play-icon', 'home-play-icon'].forEach((id) => {
     const useEl = document.querySelector(`#${id} use`);
     if (useEl) useEl.setAttribute('href', playHref);
   });
 
   // Like buttons
-  ['bp-like-btn', 'ep-like-btn'].forEach((id) => {
+  ['bp-like-btn', 'ep-like-btn', 'home-like-btn'].forEach((id) => {
     const btn = document.getElementById(id);
     if (!btn) return;
     btn.classList.toggle('is-liked', isFav);
@@ -150,17 +166,17 @@ export function syncPlayerChrome() {
   });
 
   // Shuffle & Repeat buttons
-  ['bp-shuffle-btn', 'ep-shuffle-btn'].forEach((id) => {
+  ['bp-shuffle-btn', 'ep-shuffle-btn', 'home-shuffle-btn'].forEach((id) => {
     const btn = document.getElementById(id);
     if (btn) btn.classList.toggle('is-active', state.shuffle);
   });
 
-  ['bp-repeat-btn', 'ep-repeat-btn'].forEach((id) => {
+  ['bp-repeat-btn', 'ep-repeat-btn', 'home-repeat-btn'].forEach((id) => {
     const btn = document.getElementById(id);
     if (btn) btn.classList.toggle('is-active', state.repeat !== 'off');
   });
 
-  ['bp-repeat-icon', 'ep-repeat-icon'].forEach((id) => {
+  ['bp-repeat-icon', 'ep-repeat-icon', 'home-repeat-icon'].forEach((id) => {
     const useEl = document.querySelector(`#${id} use`);
     if (useEl) {
       useEl.setAttribute('href', state.repeat === 'one' ? '#i-repeat-1' : '#i-repeat');
@@ -171,12 +187,13 @@ export function syncPlayerChrome() {
   if (speedBtn) speedBtn.textContent = `${state.playbackRate || 1}x`;
 
   // Vinyl Disc Spin & Clean Artwork Mode
-  const vinylDisc = document.getElementById('ep-vinyl-disc');
   const artMode = state.settings.player_art_mode || 'vinyl';
-  if (vinylDisc) {
-    vinylDisc.classList.toggle('is-clean-art', artMode === 'clean');
-    vinylDisc.classList.toggle('is-spinning', artMode === 'vinyl' && state.isPlaying);
-  }
+  ['ep-vinyl-disc', 'home-vinyl-disc'].forEach((id) => {
+    const disc = document.getElementById(id);
+    if (!disc) return;
+    disc.classList.toggle('is-clean-art', artMode === 'clean');
+    disc.classList.toggle('is-spinning', artMode === 'vinyl' && state.isPlaying && Boolean(song));
+  });
   const btnVinyl = document.getElementById('ep-mode-vinyl');
   const btnClean = document.getElementById('ep-mode-clean');
   if (btnVinyl) btnVinyl.classList.toggle('is-active', artMode === 'vinyl');

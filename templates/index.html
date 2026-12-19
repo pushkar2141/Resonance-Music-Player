@@ -28,9 +28,6 @@
         <a href="#/home" class="nav-item is-active" data-route="home">
           <svg><use href="#i-home"/></svg><span>Home</span>
         </a>
-        <a href="#/discover" class="nav-item" data-route="discover">
-          <svg><use href="#i-compass"/></svg><span>Discover</span>
-        </a>
         <a href="#/library" class="nav-item" data-route="library">
           <svg><use href="#i-library"/></svg><span>My Library</span>
         </a>
@@ -73,6 +70,9 @@
     <header class="glass-g2 app-topbar">
       <div class="topbar-left">
         <h1 class="topbar-title-badge" id="topbar-view-title">Home</h1>
+      </div>
+
+      <div class="topbar-center">
         <div class="search-box" role="search">
           <svg class="search-icon"><use href="#i-search"/></svg>
           <input
@@ -117,7 +117,7 @@
             <span id="user-display-label">Sign In</span>
           </button>
           <!-- User Dropdown Popover (Hidden by default) -->
-          <div class="glass-g4 hairline-gradient-border" id="user-dropdown-popover" style="display:none; position:absolute; top:calc(100% + 8px); right:0; min-width:210px; padding:12px; border-radius:var(--radius-lg); z-index:var(--z-popover); box-shadow:var(--shadow-xl);">
+          <div class="glass-g4 hairline-gradient-border" id="user-dropdown-popover" style="display:none; position:absolute; top:calc(100% + 8px); right:0; min-width:210px; padding:12px; border-radius:var(--radius-lg); z-index:60; box-shadow:var(--shadow-xl);">
             <div id="user-dropdown-profile" style="padding-bottom:10px; border-bottom:1px solid var(--border-subtle); margin-bottom:8px;">
               <div class="text-ui truncate" id="user-popover-name" style="font-weight:600;">Guest</div>
               <div class="text-caption truncate" id="user-popover-email" style="font-size:11px;">Not signed in</div>
@@ -413,7 +413,7 @@
       </div>
       <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:6px;">
         <button type="button" class="btn btn-glass" data-action="close-modals">Cancel</button>
-        <button type="submit" class="btn btn-primary">Save Playlist</button>
+        <button type="submit" class="btn btn-primary" id="btn-submit-playlist">Save Playlist</button>
       </div>
     </form>
   </div>

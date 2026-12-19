@@ -11,7 +11,6 @@ class Store {
       favorites: new Set(),
       playlists: [],
       history: [],
-      discover: null,
 
       // Playback State
       currentSong: null,
@@ -107,7 +106,6 @@ class Store {
     this.state.favorites = new Set();
     this.state.playlists = [];
     this.state.history = [];
-    this.state.discover = null;
     this.state.currentSong = null;
     this.state.isPlaying = false;
     this.state.queue = [];
@@ -142,11 +140,6 @@ class Store {
   setHistory(history) {
     this.state.history = Array.isArray(history) ? history : [];
     this.emit('history');
-  }
-
-  setDiscover(discover) {
-    this.state.discover = discover;
-    this.emit('discover');
   }
 
   updateSettings(partial) {

@@ -36,16 +36,55 @@ def _serialize_playlist_summary(pl_row: Dict[str, Any]) -> Dict[str, Any]:
 
 @playlists_bp.route("/api/playlists", methods=["GET"])
 def list_playlists():
-    """Return all playlists belonging to the authenticated user."""
+    """Return all playlists belonging to the authenticated user in a single query."""
     user = get_current_user()
     if not user:
         return jsonify({"playlists": [], "error": "Authentication required.", "code": "AUTH_REQUIRED"}), 401
 
     rows = query_all(
-        "SELECT * FROM playlists WHERE user_id = ? ORDER BY updated_at DESC, id DESC",
+        """
+        SELECT
+          p.id,
+          p.user_id,
+          p.name,
+          p.description,
+          p.created_at,
+          p.updated_at,
+          s.id AS track_song_id
+        FROM playlists p
+        LEFT JOIN playlist_songs ps ON ps.playlist_id = p.id
+        LEFT JOIN songs s ON s.id = ps.song_id AND s.user_id = p.user_id
+        WHERE p.user_id = ?
+        ORDER BY p.updated_at DESC, p.id DESC, ps.position ASC, ps.id ASC
+        """,
         (user["id"],),
     )
-    return jsonify({"playlists": [_serialize_playlist_summary(r) for r in rows]})
+
+    playlists_map: Dict[int, Dict[str, Any]] = {}
+    ordered_playlists: List[Dict[str, Any]] = []
+    for r in rows:
+        pid = r["id"]
+        if pid not in playlists_map:
+            item = {
+                "id": pid,
+                "user_id": r.get("user_id"),
+                "name": r["name"],
+                "description": r["description"] or "",
+                "song_count": 0,
+                "mosaic_covers": [],
+                "created_at": r["created_at"],
+                "updated_at": r["updated_at"],
+            }
+            playlists_map[pid] = item
+            ordered_playlists.append(item)
+        sid = r.get("track_song_id")
+        if sid is not None:
+            item = playlists_map[pid]
+            item["song_count"] += 1
+            if len(item["mosaic_covers"]) < 4:
+                item["mosaic_covers"].append(f"/api/songs/{sid}/cover")
+
+    return jsonify({"playlists": ordered_playlists})
 
 
 @playlists_bp.route("/api/playlists", methods=["POST"])
@@ -78,7 +117,6 @@ def get_playlist_detail(playlist_id: int):
     if not row:
         return jsonify({"error": "Playlist not found in your private library.", "code": "NOT_FOUND"}), 404
 
-    summary = _serialize_playlist_summary(row)
     song_rows = query_all(
         """
         SELECT
@@ -95,7 +133,18 @@ def get_playlist_detail(playlist_id: int):
         """,
         (user["id"], user["id"], playlist_id),
     )
-    summary["songs"] = [_serialize_song(r) for r in song_rows]
+    songs_serialized = [_serialize_song(r) for r in song_rows]
+    summary = {
+        "id": row["id"],
+        "user_id": row.get("user_id"),
+        "name": row["name"],
+        "description": row["description"] or "",
+        "song_count": len(songs_serialized),
+        "mosaic_covers": [f"/api/songs/{s['id']}/cover" for s in songs_serialized[:4]],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+        "songs": songs_serialized,
+    }
     return jsonify({"playlist": summary})
 
 

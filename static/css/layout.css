@@ -25,7 +25,6 @@
   border-radius: 50%;
   filter: blur(78px);
   opacity: 0.52;
-  will-change: transform;
   pointer-events: none !important;
   transition: background-color var(--dur-palette) var(--ease-out);
 }
@@ -182,7 +181,11 @@ body.tab-hidden .ambient-orb {
   font-size: var(--fs-14);
   font-weight: var(--fw-ui);
   color: var(--sub);
-  transition: all var(--dur-hover) var(--ease-out);
+  touch-action: manipulation;
+  transition:
+    transform 0.1s ease,
+    background-color var(--dur-hover) var(--ease-out),
+    color var(--dur-hover) var(--ease-out);
   position: relative;
 }
 
@@ -218,21 +221,43 @@ body.tab-hidden .ambient-orb {
 
 /* Floating Top Bar */
 .app-topbar {
-  display: flex;
+  position: relative;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(180px, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
   gap: var(--sp-16);
   height: var(--topbar-h);
   padding: 0 var(--sp-24);
   flex-shrink: 0;
 }
 
+@media (min-width: 1680px) {
+  .app-topbar {
+    grid-template-columns: minmax(max-content, 1fr) minmax(260px, 380px) minmax(max-content, 1fr);
+  }
+}
+
 .topbar-left {
   display: flex;
   align-items: center;
   gap: var(--sp-16);
-  flex: 1;
   min-width: 0;
+  justify-self: start;
+}
+
+.topbar-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+}
+
+.topbar-center .search-box {
+  width: 100%;
+  max-width: 380px;
+  margin: 0 auto;
 }
 
 .topbar-title-badge {
@@ -241,13 +266,17 @@ body.tab-hidden .ambient-orb {
   font-weight: var(--fw-display);
   letter-spacing: var(--tracking-tight);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .topbar-right {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--sp-8);
   flex-shrink: 0;
+  justify-self: end;
 }
 
 /* Scrollable Main View Viewport */
@@ -259,6 +288,71 @@ body.tab-hidden .ambient-orb {
   display: flex;
   flex-direction: column;
   gap: var(--sp-24);
+}
+
+/* Home Now-Playing Hero Stage */
+.home-stage {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  min-height: 0;
+  padding: var(--sp-16) 0;
+}
+
+.home-player-card {
+  width: 100%;
+  max-width: 860px;
+  margin: auto 0;
+  display: grid;
+  grid-template-columns: clamp(200px, 24vw, 260px) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--sp-32);
+  padding: var(--sp-32);
+  border-radius: var(--r-panel);
+}
+
+.home-vinyl-stage {
+  position: relative;
+  width: clamp(200px, 24vw, 260px);
+  height: clamp(200px, 24vw, 260px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.home-player-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-16);
+  width: 100%;
+  min-width: 0;
+}
+
+.home-meta-badges {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.home-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-12);
+  min-width: 0;
+}
+
+.home-controls-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  flex-wrap: wrap;
 }
 
 /* Hero Featured Track Banner */
@@ -406,18 +500,25 @@ body.tab-hidden .ambient-orb {
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-16);
+  flex-shrink: 0;
   z-index: 2;
 }
 
 .ep-body {
-  display: grid;
-  grid-template-columns: 1.1fr 1fr;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: var(--sp-32);
+  justify-content: flex-start;
+  gap: var(--sp-20, 20px);
+  width: 100%;
+  max-width: 740px;
+  margin: 0 auto;
   flex: 1;
   min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
   z-index: 2;
-  padding: var(--sp-16) 0;
+  padding: var(--sp-12) 0 var(--sp-16);
 }
 
 .ep-stage-col {
@@ -425,14 +526,17 @@ body.tab-hidden .ambient-orb {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--sp-20, 20px);
+  gap: var(--sp-16);
+  width: 100%;
+  flex-shrink: 0;
+  margin-top: auto;
 }
 
 /* Vinyl Disc + Tonearm Stage (Section 11) */
 .vinyl-stage {
   position: relative;
-  width: clamp(210px, 28vh, 300px);
-  height: clamp(210px, 28vh, 300px);
+  width: clamp(170px, 23dvh, 224px);
+  height: clamp(170px, 23dvh, 224px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -443,35 +547,103 @@ body.tab-hidden .ambient-orb {
   height: 100%;
   border-radius: 50%;
   position: relative;
+  border: 1.5px solid color-mix(in srgb, var(--edge-top) 75%, var(--o1) 25%);
+  backdrop-filter: blur(var(--g2-blur)) saturate(var(--g2-sat));
+  -webkit-backdrop-filter: blur(var(--g2-blur)) saturate(var(--g2-sat));
   background:
-    repeating-radial-gradient(circle at 50% 50%, rgba(255,255,255,0.04) 0px, rgba(0,0,0,0.22) 2px, rgba(20,20,28,0.95) 4px),
-    radial-gradient(circle at 50% 50%, #1d1f2e 0%, #090a10 100%);
+    radial-gradient(
+      circle at 50% 50%,
+      color-mix(in srgb, var(--o1) 38%, transparent) 0%,
+      color-mix(in srgb, var(--o2) 26%, transparent) 38%,
+      color-mix(in srgb, var(--acc) 16%, transparent) 62%,
+      transparent 76%
+    ),
+    repeating-radial-gradient(
+      circle at 50% 50%,
+      color-mix(in srgb, var(--edge-top) 22%, transparent) 0px,
+      color-mix(in srgb, var(--o1) 11%, transparent) 1.5px,
+      rgba(255, 255, 255, 0.04) 3px,
+      color-mix(in srgb, var(--o2) 13%, transparent) 4.5px
+    ),
+    conic-gradient(
+      from 215deg at 50% 50%,
+      color-mix(in srgb, var(--hi) 58%, transparent) 0deg,
+      color-mix(in srgb, var(--o1) 24%, transparent) 72deg,
+      rgba(255, 255, 255, 0.06) 145deg,
+      color-mix(in srgb, var(--o2) 26%, transparent) 220deg,
+      color-mix(in srgb, var(--hi) 48%, transparent) 300deg,
+      color-mix(in srgb, var(--hi) 58%, transparent) 360deg
+    ),
+    radial-gradient(
+      circle at 30% 25%,
+      color-mix(in srgb, var(--bgA) 58%, rgba(var(--tint), 0.55)) 0%,
+      color-mix(in srgb, var(--bgB) 48%, rgba(var(--tint), 0.35)) 100%
+    );
   box-shadow:
-    0 24px 60px rgba(0, 0, 0, 0.42),
-    0 0 40px var(--glow);
+    inset 0 2px 3px 0 var(--edge-top),
+    inset 0 -10px 24px -6px color-mix(in srgb, var(--o2) 45%, var(--glow)),
+    inset 0 0 0 10px color-mix(in srgb, var(--edge) 32%, transparent),
+    0 20px 50px -8px var(--sh),
+    0 0 42px -4px color-mix(in srgb, var(--o1) 48%, var(--glow));
   display: flex;
   align-items: center;
   justify-content: center;
   animation: vinylSpin 16s linear infinite;
   animation-play-state: paused;
+  transition:
+    background var(--dur-palette) var(--ease-out),
+    border-color var(--dur-palette) var(--ease-out),
+    box-shadow var(--dur-palette) var(--ease-out);
+}
+
+.vinyl-disc::after {
+  content: '';
+  position: absolute;
+  inset: 23%;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--edge-top) 68%, var(--o1) 32%);
+  box-shadow:
+    0 0 22px color-mix(in srgb, var(--o1) 42%, transparent),
+    inset 0 1px 2px var(--edge-top);
+  pointer-events: none;
 }
 
 .vinyl-disc.is-spinning {
   animation-play-state: running;
+  will-change: transform;
 }
 
 .vinyl-disc.is-clean-art {
   border-radius: var(--r-card);
+  border: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   animation: none !important;
   background: none;
+  box-shadow: 0 20px 50px -8px var(--sh), 0 0 36px -4px var(--glow);
+}
+
+.vinyl-disc.is-clean-art::after {
+  display: none;
 }
 
 .vinyl-label-art {
+  position: relative;
+  z-index: 2;
   width: 46%;
   height: 46%;
   border-radius: 50%;
   object-fit: cover;
-  border: 3px solid rgba(255, 255, 255, 0.35);
+  background: radial-gradient(
+    circle at 35% 30%,
+    color-mix(in srgb, var(--o1) 35%, var(--bgA)),
+    color-mix(in srgb, var(--o2) 32%, var(--bgB))
+  );
+  border: 2.5px solid var(--edge-top);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--acc) 18%, transparent),
+    0 0 24px color-mix(in srgb, var(--o1) 45%, var(--glow)),
+    0 8px 20px -4px var(--sh);
   transition: all var(--dur-panel) var(--ease-out);
 }
 
@@ -480,15 +652,26 @@ body.tab-hidden .ambient-orb {
   height: 100%;
   border-radius: var(--r-card);
   border: 1px solid var(--edge);
+  background: none;
+  box-shadow: none;
 }
 
 .vinyl-spindle {
   position: absolute;
-  width: 14px;
-  height: 14px;
+  z-index: 3;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
-  background: var(--bgA);
-  border: 2px solid rgba(255, 255, 255, 0.65);
+  background: radial-gradient(
+    circle at 35% 35%,
+    var(--edge-top) 0%,
+    color-mix(in srgb, var(--bgA) 75%, var(--o1) 25%) 65%,
+    color-mix(in srgb, var(--acc) 45%, var(--bgB)) 100%
+  );
+  border: 2px solid var(--edge-top);
+  box-shadow:
+    0 0 10px color-mix(in srgb, var(--o1) 55%, transparent),
+    inset 0 1px 2px rgba(255, 255, 255, 0.7);
 }
 
 .vinyl-disc.is-clean-art .vinyl-spindle {
@@ -502,7 +685,7 @@ body.tab-hidden .ambient-orb {
 .visualizer-box {
   width: 100%;
   max-width: 520px;
-  height: 112px;
+  height: clamp(86px, 12dvh, 108px);
   border-radius: var(--r-card);
   overflow: hidden;
   position: relative;
@@ -516,15 +699,18 @@ body.tab-hidden .ambient-orb {
 .ep-side-col {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: var(--sp-16);
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
+  justify-content: flex-start;
+  gap: 14px;
+  width: 100%;
+  max-width: 700px;
+  flex-shrink: 0;
+  margin-bottom: auto;
 }
 
 .ep-tab-panel {
-  flex: 1;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: clamp(96px, 18dvh, 180px);
   overflow-y: auto;
   padding-right: 4px;
 }
